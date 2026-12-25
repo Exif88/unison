@@ -24,7 +24,9 @@ microphone or line-in. The others open the same page, scan the code and are spea
 - **Who can play:** Chrome or Edge on a computer for tabs. A phone can play its own files. Attaching works in every
   current browser, on iPhones from iOS 16.4. Before iOS 26 an iPhone gets the sound uncompressed, about 700 MB an hour.
 - **Away from home:** devices connect directly wherever they can: the same Wi-Fi, one phone's hotspot, and some mobile
-  networks. Where a mobile network blocks that, the sound needs a relay of your own, see [relay/](relay/README.md).
+  networks. Where a mobile network blocks that, the sound goes through a small relay at the author's home, encrypted, with
+  limits and no promises. Your own is one file, see [relay/](relay/README.md). Sitting together, one phone's hotspot
+  is the better way: everything stays direct.
 
 ## How it works
 

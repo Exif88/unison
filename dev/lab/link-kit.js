@@ -112,7 +112,7 @@ export function makePipes({ delay = 30, spread = 30 } = {}) {
 
 export function host(bus, more = {}) {
   const h = { signal: bus.open('host', 'h'), log: [], peers: new Map(), control: [] };
-  h.hub = new HostHub({ signal: h.signal, iceServers: [], room: 'K7MX2P', id: 'h', ...more });
+  h.hub = new HostHub({ signal: h.signal, iceServers: [], room: 'K7MX2P', id: 'h', relay: null, ...more });
   h.hub.onjoin = p => {
     h.log.push('join ' + p.id);
     h.peers.set(p.id, p);
@@ -128,7 +128,7 @@ export function host(bus, more = {}) {
 
 export function sat(bus, id, more = {}) {
   const s = { id, signal: bus.open('sat', id), states: [], delays: [], seqs: new Set(), arrivals: [], control: [], pongs: [] };
-  s.link = new SatLink({ signal: s.signal, iceServers: [], room: 'K7MX2P', id, ...more });
+  s.link = new SatLink({ signal: s.signal, iceServers: [], room: 'K7MX2P', id, relay: null, ...more });
   s.link.onstate = st => s.states.push(st);
   s.link.onaudio = (buf, at) => { const p = decodePacket(buf); s.delays.push(at - p.pts); s.seqs.add(p.seq); s.arrivals.push(at); };
   s.link.oncontrol = o => s.control.push(o);

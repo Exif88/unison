@@ -13,8 +13,11 @@ export const DELAY = {
   film: 90,    // below what people notice between lips and voice
 };
 
-// Our own meeting point (relay/), given in the address as ?relay=wss://… It then replaces the public ones, and the link
-// for the others carries it along.
+// Our relay (relay/): a small computer at home, reachable through Tailscale Funnel. Sometimes it is off.
+const HOME_RELAY = 'wss://atlas.tail34c2da.ts.net:8443/mqtt';
+
+// Another one can be given in the address as ?relay=wss://… It then replaces all others, and the link for the other
+// devices carries it along.
 export const OWN_RELAY = new URLSearchParams(globalThis.location?.search).get('relay');
 
 // Public MQTT brokers over secure WebSockets. All are used at once; one that answers is enough.
@@ -23,11 +26,12 @@ export const RELAYS = OWN_RELAY ? [OWN_RELAY] : [
   'wss://public:public@public.cloud.shiftr.io/',
   'wss://broker.emqx.io:8084/mqtt',
   'wss://iot.coreflux.cloud/mqtt',
+  HOME_RELAY,
 ];
 
 // Where sound may go when two devices cannot reach each other directly (often so on mobile networks). Only our own
 // relay, never the public brokers above. null = direct connections only.
-export const SOUND_RELAY = OWN_RELAY;
+export const SOUND_RELAY = OWN_RELAY || HOME_RELAY;
 
 // Only used to find the direct way between two devices. No sound passes through them.
 export const ICE_SERVERS = [

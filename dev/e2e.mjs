@@ -7,12 +7,14 @@
 //   --relayed   no direct connection is possible, as on many mobile networks: the sound has to go through our relay
 //   --road=120  our relay is far away: so many ms one way, for everybody, with some unrest (use with --relayed)
 //   --reload    the host's page is reloaded in the middle, everybody has to come back by themselves
+//   --public=<ip>  reaches our relay at home at this public address (a Mac in the tailnet would take the private way)
 //   --site=https://…/unison    the published page instead of this folder (with --live)
 //   --clicks    through the pages like a person, instead of calling the sessions
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import { lab } from './lab.mjs';
+import { SOUND_RELAY } from '../js/config.js';
 import { startRoad } from './test/pipe-road.mjs';
 
 const opt = Object.fromEntries(process.argv.slice(2).map(a => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
@@ -39,7 +41,10 @@ if (!opt.live) {
   query = '&relay=' + encodeURIComponent(url);
 }
 
-const l = await lab({ quiet: true });
+const l = await lab({
+  quiet: true,
+  args: opt.public ? [`--host-resolver-rules=MAP ${new URL(SOUND_RELAY).hostname} ${opt.public}`] : [],
+});
 const site = opt.site ? opt.site.replace(/\/$/, '') : l.url;
 let failed = null;
 
