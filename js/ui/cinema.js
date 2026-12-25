@@ -103,7 +103,7 @@ export function createCinema({ host }) {
     // ---- the picture
 
     let source = null, picture = null, cues = null, cueKey = '', raf = 0, openedAt = 0;
-    let seenPicture = false, heardAt = 0, blackIsFine = false, failed = false;
+    let seenPicture = false, heardAt = 0, blackIsFine = false, mirrorIsFine = false, failed = false, wordsFor = null;
 
     const set = patch => { state = { ...state, ...patch }; };
     const hasPicture = s => !!s && (s.kind === 'file' ? s.hasVideo : !!s.videoTrack && s.videoTrack.readyState === 'live');
@@ -113,13 +113,12 @@ export function createCinema({ host }) {
       picture = null;
       screen.replaceChildren();
       source = next;
-      seenPicture = blackIsFine = failed = false;
+      seenPicture = blackIsFine = mirrorIsFine = failed = false;
       openedAt = performance.now();
-      takeSubtitles(null);
       if (!source) { set({ kind: null, picture: 'none', shown: 0, skipped: 0, bytes: 0 }); return; }
       const kind = source.kind === 'file' ? 'file' : 'tab';
       picture = kind === 'file' ? filmPicture({ source })
-        : tabPicture({ track: source.videoTrack, onreport: report, onfail: () => { picture = null; failed = true; set({ picture: 'none' }); tell(); } });
+        : tabPicture({ track: source.videoTrack, onreport: report, onfail: () => { failed = true; set({ picture: 'none' }); tell(); } });
       set({ kind, picture: 'waiting', shown: 0, skipped: 0, bytes: 0 });
       picture.resting = document.hidden;
       screen.append(picture.el);
@@ -144,7 +143,8 @@ export function createCinema({ host }) {
     let told = null;
     function tell() {
       const now = host.state.source;
-      const which = !now ? 'over' : failed ? 'failed' : !picture ? 'none' : state.picture === 'black' && !blackIsFine ? 'black'
+      const which = !now ? 'over' : failed ? 'failed' : !picture ? 'none' : now.surface === 'monitor' && !mirrorIsFine ? 'mirror'
+        : state.picture === 'black' && !blackIsFine ? 'black'
         : state.picture === 'waiting' && state.kind === 'tab' && performance.now() - openedAt > WAIT_BEFORE_SAYING ? 'waiting' : '';
       if (which === told) return;
       told = which;
@@ -155,13 +155,15 @@ export function createCinema({ host }) {
         over: ['Nothing is playing any more', 'Choose something new to play, then come back here.', leave(true)],
         none: ['There is no picture', 'What is playing right now is only sound.', leave(true)],
         failed: ['The picture can not be shown', 'This browser hands over the sound of the tab, but it has no way to draw its picture here.', leave(true)],
+        mirror: ['The whole screen is shared', 'A film shown here would film itself. Share only the tab with the film, then come back here.', leave(true),
+          button('Show it anyway', false, () => { mirrorIsFine = true; tell(); })],
         waiting: ['Waiting for the picture', 'Play something in the shared tab.'],
         black: ['The picture stays black',
           // Chrome on a Mac hands every protected film to the system as a layer nobody may record, so in a shared window
           // or screen it is always black. Whether it is in a shared tab too is up to the service.
-          now.surface === 'browser' || !now.surface
-            ? 'Most likely this film is protected: its sound gets through, its picture does not. Watch it in the service’s own tab and choose the Film delay, which keeps the sound close enough to the lips.'
-            : 'Most likely this film is protected, and then a shared window or screen stays black. Share the tab itself instead. If that is black too, watch it in the service’s own tab with the Film delay, which keeps the sound close enough to the lips.',
+          !now?.surface || now.surface === 'browser'
+            ? 'Most likely this film is protected: its sound gets through, its picture does not. Watch it in the service’s own tab and choose the Film delay: it keeps the sound as close to the lips as your speakers allow.'
+            : 'Most likely this film is protected, and then a shared window or screen stays black. Share the tab itself instead. If that is black too, watch it in the service’s own tab with the Film delay: it keeps the sound as close to the lips as your speakers allow.',
           button('Use the Film delay', true, () => { host.setDelay('film'); cinema.close(); }),
           button('Stay here', false, () => { blackIsFine = true; tell(); })],
       }[which];
@@ -196,6 +198,7 @@ export function createCinema({ host }) {
       const key = JSON.stringify(s.devices.map(d => [d.id, d.state, d.muted, d.color, d.name]));
       if (key !== deviceKey) { deviceKey = key; showDevices(s); }
       put(title, s.source?.kind === 'file' ? s.source.title : '');
+      if ((source?.file ?? null) !== wordsFor) { wordsFor = source?.file ?? null; takeSubtitles(null); } // the next film
       const controls = source?.controls;
       film.hidden = !controls;
       subtitles.hidden = !controls;

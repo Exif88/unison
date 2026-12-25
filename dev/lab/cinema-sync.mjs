@@ -1,5 +1,6 @@
 // Lips and voice: how far apart are flash and beep in the cinema?
 //   node dev/lab/cinema-sync.mjs file|tab [delay,delay,...] [seconds per start]
+//   REAL=1 in the real app (index.html?lab&host) instead of the small stand-in cinema-host.html
 //   ONPAGE=1 without the worker, NOGPU=1 without a graphics card, TALK=1 every single error, PICTURE=x.png the host page
 //
 // Three tabs: the film (for `tab`), the host page with the cinema, and a reader that captures the host page. The capture
@@ -14,6 +15,38 @@ const seconds = +(process.argv[4] || 6); // per start
 const PLAYS = 4;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 await makeFilm();
+// Gives the real app the handles that cinema-host.html has.
+async function dressUp() {
+  const { decodePacket } = await import('/js/net/packet.js');
+  const { watchTrack } = await import('/dev/lab/cinema-watch.js');
+  const { unison } = window;
+  window.beeps = [];
+  window.host = unison;
+  window.start = async (kind, { watch } = {}) => {
+    const options = kind === 'file'
+      ? { files: [new File([await (await fetch('/dev/out/cinema-film.mp4')).blob()], 'Flash film.mp4', { type: 'video/mp4' })] } : {};
+    await unison.chooseSource(kind, options);
+    if (unison.state.error) throw new Error(JSON.stringify(unison.state.error));
+    const { encoder } = unison.engine, send = encoder.onpacket;
+    let last = -1e9;
+    encoder.onpacket = packet => {
+      send(packet);
+      const p = decodePacket(packet.pcm), v = new DataView(p.data.buffer, p.data.byteOffset, p.data.byteLength);
+      for (let i = 0; i < p.frames; i++) {
+        if (Math.abs(v.getInt16(i * p.channels * 2, true)) < 1638) continue;
+        const t = p.pts + i / 48;
+        if (t - last > 200) window.beeps.push(t);
+        last = t;
+      }
+    };
+    window.source = unison.engine.source;
+    if (watch) window.rows = watchTrack(window.source.videoTrack);
+  };
+  window.show = () => [...document.querySelectorAll('button')].find(b => b.textContent === 'Watch here in sync').click();
+  window.cinema = { state: { skipped: 0, bytes: 0 } }; // the app keeps its own to itself
+  window.ready = true;
+}
+
 const l = await tabLab({ title: 'PICK ME', quiet: !process.env.TALK, args: process.env.NOGPU ? ['--disable-gpu'] : [] });
 const steady = { polling: 100, timeout: 20_000 };
 const title = (page, t) => page.evaluate(t => { document.title = t; }, t);
@@ -43,7 +76,11 @@ try {
 
   const host = await l.newPage();
   host.on('pageerror', e => console.log('[host]', e.message));
-  await host.goto(`${l.url}/dev/lab/cinema-host.html${process.env.ONPAGE ? '?onpage' : ''}`);
+  if (process.env.REAL) {
+    await host.goto(`${l.url}/index.html?lab&host`);
+    await host.waitForFunction('window.unison', steady);
+    await host.evaluate(dressUp);
+  } else await host.goto(`${l.url}/dev/lab/cinema-host.html${process.env.ONPAGE ? '?onpage' : ''}`);
   await host.waitForFunction('window.ready', steady);
   await host.bringToFront();
   if (kind === 'tab') {
@@ -92,3 +129,4 @@ try {
     if (process.env.PICTURE) await host.screenshot({ path: process.env.PICTURE });
   }
 } finally { await l.close(); }
+process.exit(); // a socket that lingers must not keep this running

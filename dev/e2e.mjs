@@ -5,12 +5,15 @@
 //
 //   --live      meets over the public brokers instead of our own relay
 //   --relayed   no direct connection is possible, as on many mobile networks: the sound has to go through our relay
+//   --road=120  our relay is far away: so many ms one way, for everybody, with some unrest (use with --relayed)
 //   --reload    the host's page is reloaded in the middle, everybody has to come back by themselves
+//   --site=https://…/unison    the published page instead of this folder (with --live)
 //   --clicks    through the pages like a person, instead of calling the sessions
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import { lab } from './lab.mjs';
+import { startRoad } from './test/pipe-road.mjs';
 
 const opt = Object.fromEntries(process.argv.slice(2).map(a => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const SATS = +(opt.sats || 3), SECONDS = +(opt.seconds || 8);
@@ -27,10 +30,17 @@ if (!opt.live) {
   relay = spawn('python3', [fileURLToPath(new URL('../relay/relay.py', import.meta.url)), '--host', '127.0.0.1', '--port', String(port)],
     { stdio: ['ignore', 'inherit', 'inherit'] });
   await sleep(700);
-  query = '&relay=' + encodeURIComponent(`ws://127.0.0.1:${port}/mqtt`);
+  let url = `ws://127.0.0.1:${port}/mqtt`;
+  if (opt.road) {
+    const road = await startRoad(port, { delay: +opt.road });
+    url = road.url;
+    setInterval(() => { road.delay = +opt.road + Math.random() ** 3 * 40; }, 30).unref();
+  }
+  query = '&relay=' + encodeURIComponent(url);
 }
 
 const l = await lab({ quiet: true });
+const site = opt.site ? opt.site.replace(/\/$/, '') : l.url;
 let failed = null;
 
 // Neither side ever learns an address of the other.
@@ -53,7 +63,7 @@ const press = (page, text) => page.evaluate(want => {
 try {
   const host = l.page;
   await cutDirect(host);
-  await host.goto(`${l.url}/index.html?lab${opt.clicks ? '' : '&host'}${query}`);
+  await host.goto(`${site}/index.html?lab${opt.clicks ? '' : '&host'}${query}`);
   if (opt.clicks) { await sleep(500); await press(host, 'Choose what to play'); }
   await host.waitForFunction('window.unison');
   const room = await host.evaluate('unison.state.room');
@@ -68,7 +78,7 @@ try {
   for (let i = 0; i < SATS; i++) {
     const p = await l.newPage();
     await cutDirect(p);
-    await p.goto(`${l.url}/index.html?lab${query}#${room}`);
+    await p.goto(`${site}/index.html?lab${query}#${room}`);
     await p.waitForFunction('window.unison');
     const t = Date.now();
     if (opt.clicks) { await sleep(300); await press(p, 'Attach'); } else await p.evaluate(n => unison.attach({ name: 'Sat ' + n }), i + 1);
@@ -86,11 +96,11 @@ try {
     for (const p of sats) await p.waitForFunction("unison.state.phase === 'playing' && unison.state.inSync", { timeout: 30_000, polling: 50 });
     log(`host reloaded, everybody back after ${Date.now() - t} ms`);
   }
-  await sleep(opt.relayed ? 6000 : 3000);
+  await sleep(opt.road ? 20_000 : opt.relayed ? 6000 : 3000);
 
   const pages = [host, ...sats];
   const recs = await Promise.all(pages.map(p => p.evaluate(async s => {
-    const { record } = await import('./dev/lab/e2e-recorder.js');
+    const { record } = await import(new URL('./dev/lab/e2e-recorder.js', location.href).href);
     return record(unison.engine, s);
   }, SECONDS)));
   const state = await host.evaluate('({ delay: unison.state.delay, phase: unison.state.phase, devices: unison.state.devices })');

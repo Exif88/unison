@@ -40,6 +40,7 @@ export const MOBILE = {
   bloat: { ...LTE, note: 'somebody downloads: +150 ms on the way to the phone for 40 to 120 s, three times', base: [23, 15], grant: [8, 0],
     moves: [[120e3, { base: [23, 165] }], [160e3, { base: [23, 15] }], [250e3, { base: [23, 165] }], [370e3, { base: [23, 15] }],
       [450e3, { base: [23, 165] }], [530e3, { base: [23, 15] }]] },
+  ocean: { note: 'both on LTE in Thailand, the TCP relay in Switzerland', ...RELAY, base: [283, 291], stalls: [0.4, 100, 300], skew: 45 },
   relay: { note: 'both on LTE through the TCP relay', ...RELAY, base: [40, 42], stalls: [0.4, 100, 300], skew: 45 },
   relayHome: { note: 'host on Wi-Fi, satellite on LTE, TCP relay', ...RELAY, stalls: [0.3, 100, 300], skew: -30 },
   switching: { note: 'direct, relay, direct, relay, direct; told', ...WIFI, stalls: [0.2, 100, 300], skew: 50,

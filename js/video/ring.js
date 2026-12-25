@@ -19,7 +19,7 @@ export function storedSize(w, h, pictures, bytesPerPixel = 1.5) {
   return scale >= 1 ? [w, h] : [w, h].map(x => Math.max(2, Math.round(x * scale / 2) * 2));
 }
 
-/** The ring for this canvas: on the graphics card, or without one when the browser has none to offer. */
+/** The ring that draws on this OffscreenCanvas: on the graphics card, or without one when the browser has none to offer. */
 export function createRing(canvas) {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
   return gl ? new CardRing(canvas, gl) : new PlainRing(canvas);
@@ -50,18 +50,23 @@ class Ring {
     this.slots.push(s);
   }
 
-  /** Shows the newest picture with t <= due, if there is one that was not shown yet. Returns how many it moved past. */
-  show(due) {
+  /**
+   * Takes out every picture up to the time `until` and hands it on as an ImageBitmap: hand(bitmap, t). What is older than
+   * `from` is far too late already (the delay just got shorter); of those only the last one may matter.
+   */
+  take(until, from, hand) {
     let n = 0;
-    while (n < this.slots.length && this.slots[n].t <= due) n++;
-    if (!n || this.lost) return 0;
+    while (n < this.slots.length && this.slots[n].t <= until) n++;
+    if (!n || this.lost) return;
     const gone = this.slots.splice(0, n);
-    const s = gone[n - 1];
-    if (this.canvas.width !== s.w || this.canvas.height !== s.h) Object.assign(this.canvas, { width: s.w, height: s.h });
-    this.draw(s);
+    gone.forEach((s, i) => {
+      if (s.t < from && i < n - 1) return;
+      if (this.canvas.width !== s.w || this.canvas.height !== s.h) Object.assign(this.canvas, { width: s.w, height: s.h });
+      this.draw(s);
+      hand(this.canvas.transferToImageBitmap(), s.t);
+    });
     this.free.push(...gone);
     while (this.free.length > SPARE) this.#drop(this.free.shift());
-    return n;
   }
 
   /**
@@ -246,8 +251,7 @@ class PlainRing extends Ring {
   }
 
   #paper(w, h, options) {
-    const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
-    return c.getContext('2d', { alpha: false, ...options });
+    return new OffscreenCanvas(w, h).getContext('2d', { alpha: false, ...options });
   }
 
   make(w, h) { return { g: this.#paper(w, h), bytes: w * h * 4 }; }

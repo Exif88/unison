@@ -46,3 +46,4 @@ try {
   });
   for (const [name, text] of Object.entries(trace)) console.log(name.padEnd(22), text, '\n');
 } finally { await l.close(); }
+process.exit(); // a socket that lingers must not keep this running

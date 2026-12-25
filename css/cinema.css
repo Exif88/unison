@@ -11,8 +11,7 @@
 .cinema-stage { position: absolute; inset: 0; overflow: hidden; background: #000; }
 .cinema-stage.is-quiet { cursor: none; }
 
-.cinema-place, .cinema-screen, .cinema-screen > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.cinema-screen, .cinema-screen > canvas { display: block; object-fit: contain; }
+.cinema-place, .cinema-screen { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 
 /* ------------------------------------------------------------------ the bars */
 .cinema-bar {

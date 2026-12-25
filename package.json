@@ -5,7 +5,7 @@
   "description": "Play something on one device and hear it from all of them, in sync. The site itself needs none of this: it is only for the tests.",
   "scripts": {
     "start": "node dev/serve.mjs 5190",
-    "test": "node --test dev/test/"
+    "test": "node --test \"dev/test/**/*.test.mjs\""
   },
   "devDependencies": {
     "puppeteer-core": "26.3.0"

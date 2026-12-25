@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { storedSize } from '../../js/video/ring.js';
-import { ArrivalClock } from '../../js/video/delayed.js';
+import { ArrivalClock } from '../../js/video/keeper.js';
 
 const held = (ms, fps = 30) => ms * fps / 1000 + 4;
 

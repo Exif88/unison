@@ -71,7 +71,7 @@ export function mountHome(root, { host, join }) {
     h('p', { class: 'hm-mark' }, 'Unison'),
     h('h1', {}, 'Every phone around you, one big speaker.'),
     h('div', { class: 'hm-ways' }, onPhone ? [attach, play] : [play, attach]),
-    h('p', { class: 'hm-foot' }, 'Free. No app, no account. At home on the Wi‑Fi, outdoors on mobile data.'));
+    h('p', { class: 'hm-foot' }, 'Free. No app, no account. On the same Wi‑Fi or a phone’s hotspot, and often on mobile data.'));
   root.append(view);
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)');

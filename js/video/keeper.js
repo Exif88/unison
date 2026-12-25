@@ -9,7 +9,7 @@ const LOOK_EVERY = 500;
 const REPORT_EVERY = 500;
 
 export class PictureKeeper {
-  #ring; #hand; #timer = 0; #reports = 0; #came = 0; #looked = 0; #blackSince = 0; #resting = false;
+  #ring; #hand; #timer = 0; #reports = 0; #came = 0; #looked = -LOOK_EVERY; #blackSince = 0; #resting = false;
   /** ms from the stamp of a picture to the moment it should be on the screen. */
   shift = 0;
 
@@ -34,7 +34,7 @@ export class PictureKeeper {
     this.#ring.push(image, ...storedSize(w, h, pictures, this.#ring.bytesPerPixel), t);
     this.#came++;
     const at = performance.now();
-    if (at - this.#looked > LOOK_EVERY) {
+    if (at - this.#looked >= LOOK_EVERY) {
       this.#looked = at;
       this.#blackSince = this.#ring.isBlack(w, h) ? this.#blackSince || at : 0;
     }

@@ -63,7 +63,7 @@ if (show === 'waiting') source = { kind: 'tab', videoTrack: document.createEleme
 if (show === 'sound') source = { kind: 'test', videoTrack: null, controls: null };
 if (show === 'file') {
   const ctx = new AudioContext();
-  const file = new File([await (await fetch('../out/cinema-scene.mp4')).blob()], 'Evening on the lake.mp4', { type: 'video/mp4' });
+  const file = new File([await (await fetch(`../out/${new URLSearchParams(location.search).get('film') || 'cinema-scene'}.mp4`)).blob()], 'Evening on the lake.mp4', { type: 'video/mp4' });
   source = await createSource('file', { ctx, files: [file] });
   source.media.muted = true;
 }

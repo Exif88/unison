@@ -45,3 +45,4 @@ try {
     console.log(line(`due on screen - animation frame, ${where ? 'page' : 'worker'}`, both.map(r => r.stamp + zero - log.get(r.n)[0])));
   }
 } finally { await l.close(); }
+process.exit(); // a socket that lingers must not keep this running

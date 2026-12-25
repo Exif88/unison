@@ -7,7 +7,7 @@ import { now } from '../time.js';
 
 // From the moment the first player says it is at a place until the sound of that place is stamped by the capture.
 // Measured with the flash-and-beep film (dev/lab/cinema-stamps.mjs).
-const SOUND_BEHIND_MS = -3;
+const SOUND_BEHIND_MS = -6;
 
 const PULL_FROM = 4;    // ms off before the speed is touched
 const PULL_UNTIL = 1;   // ms off at which it is normal again
