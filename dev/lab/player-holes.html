@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Does Chrome leave worklets out?</title>
+<script type="module">
+// One source worklet, two taps behind it, and one worklet of its own context without any traffic. Who misses which block?
+const src = `
+registerProcessor('src', class extends AudioWorkletProcessor {
+  constructor() { super(); this.next = 0; this.port.onmessage = () => {}; }
+  process(_, [out]) {
+    if (this.next && currentFrame !== this.next) this.port.postMessage(['src', this.next, currentFrame]);
+    this.next = currentFrame + 128;
+    out[0].fill(0.5); if (out[1]) out[1].fill(0.5);
+    return true;
+  }
+});
+registerProcessor('chk', class extends AudioWorkletProcessor {
+  constructor() { super(); this.next = 0; this.seen = false; }
+  process([input]) {
+    if (this.next && currentFrame !== this.next) this.port.postMessage(['chk', this.next, currentFrame]);
+    this.next = currentFrame + 128;
+    const ok = input[0] && input[0][0] === 0.5 && input[0][127] === 0.5;
+    if (ok) this.seen = true; else if (this.seen) this.port.postMessage(['silent', currentFrame, input.length]);
+    return true;
+  }
+});`;
+const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+const poll = new URLSearchParams(location.search).get('poll');
+const seen = [];
+async function one(name) {
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  await ctx.audioWorklet.addModule(url);
+  const s = new AudioWorkletNode(ctx, 'src', { numberOfInputs: 0, outputChannelCount: [2] });
+  const a = new AudioWorkletNode(ctx, 'chk'), g = new GainNode(ctx), b = new AudioWorkletNode(ctx, 'chk');
+  s.connect(a); s.connect(g); g.connect(b); a.connect(ctx.destination); b.connect(ctx.destination);
+  for (const [n, node] of [['s', s], ['a', a], ['b', b]]) node.port.onmessage = e => seen.push([name + n, ...e.data]);
+  return ctx;
+}
+const list = [await one('1'), await one('2')];
+if (poll) setInterval(() => { for (const c of list) for (let i = 0; i < +poll; i++) { c.getOutputTimestamp(); c.outputLatency; c.currentTime; } }, 5);
+await new Promise(r => setTimeout(r, 40000));
+window.done = { ok: true, poll, n: seen.length, seen: seen.slice(0, 40).map(s => s.join(' ')) };
+</script>

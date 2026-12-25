@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Do tuning sounds leave at the host time they were asked for?</title>
+<script type="module">
+// playAt() with music running (which has to make room) and with no stream at all, delay and trim set to things it must ignore.
+import { room, fakeClock, tone, spread } from './player-rig.js';
+const RATE = 48000;
+const beep = new Float32Array(480);
+for (let i = 0; i < 480; i++) { const t = i - 240; beep[i] = 0.5 * Math.exp(-((t / 30) ** 2)) * Math.cos(2 * Math.PI * 2500 * t / RATE); }
+
+const results = [];
+for (const music of [true, false]) {
+  const times = Array.from({ length: 10 }, (_, i) => 1500 + i * 437.3); // ms after the start, true host time
+  const clocks = [fakeClock({ offset: 4e5, ppm: 50 }), fakeClock({ offset: -9e3, ppm: -40 })];
+  const r = await room({
+    signal: tone, seconds: 7, delay: 240,
+    players: [{ codec: 'pcm', clock: clocks[0], trim: 33, net: music ? {} : { loss: 1 } }, { codec: 'pcm', rate: 44100, clock: clocks[1], trim: -20, net: music ? {} : { loss: 1 } }],
+    events: [
+      { at: 300, do: ({ list }) => { list[0].player.gain = 0.1; list[1].player.muted = true; } }, // must not matter either
+      ...times.map(at => ({ at: at - 400, do: ({ list, t0 }) => list.forEach(p => p.player.playAt(beep, p.clock.truth(t0 + at - 5))) })),
+    ],
+  });
+  for (const p of r.list) {
+    const sr = p.ctx.sampleRate, off = [], loud = [];
+    for (const at of times) {
+      let f = p.first + p.l.length / 2;
+      for (let i = 0; i < 4; i++) f += (r.t0 + at - p.localOf(f)) / 1000 * sr;
+      const mid = Math.round(f) - p.first;
+      let e = 0, m = 0;
+      for (let j = mid - Math.round(sr * 0.004); j < mid + sr * 0.004; j++) { const v = p.l[j] ** 2; e += v; m += v * j; }
+      off.push(p.localOf(p.first + m / e) - r.t0 - at);
+      loud.push(Math.sqrt(e * RATE / sr));
+    }
+    results.push({ music, rate: sr, off: spread(off), loud: spread(loud) });
+    await p.ctx.close();
+  }
+}
+const own = Math.sqrt(beep.reduce((a, v) => a + v * v, 0));
+window.done = { ok: results.every(r => r.off.worst < 1 && Math.abs(r.loud.median / own - 1) < 0.05), own, results };
+</script>

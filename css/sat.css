@@ -1,0 +1,278 @@
+/* Satellite view: this screen is a light in the room.
+   One picture runs through all of it, taken from written music, where "unison" is two noteheads side by side on one
+   line. This device is a notehead. Hollow = silent, filled = it sounds, and when it sounds it fills the whole screen.
+   The line sits at half the height on every phone, so phones lying side by side share it.
+   Only transform and opacity ever move. Large areas are flat colour: no shadow, no blur, no gradient. */
+
+.sat {
+  position: fixed; inset: 0; overflow: hidden; overflow: clip; isolation: isolate;
+  background: var(--bg); color: var(--text);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  --tilt: -24deg;
+  --go: min(74vw, 40vh, 460px);               /* width of the note to tap; tilted it reaches .38 of that up and down */
+  --deep: color-mix(in oklab, var(--device) 34%, #08080A);  /* the corners the note does not reach */
+  --mid: color-mix(in oklab, var(--device) 68%, #08080A);
+  --safe-t: max(20px, env(safe-area-inset-top));
+  --safe-b: max(20px, env(safe-area-inset-bottom));
+  --safe-x: max(24px, env(safe-area-inset-left), env(safe-area-inset-right));
+}
+.sat [hidden] { display: none !important; }
+.sat .btn { min-height: 56px; padding: 0 16px; font-size: 17px; white-space: nowrap; }
+
+/* the staff line */
+.sat-line { position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: var(--line-strong); }
+
+/* ---------------------------------------------------------------- playing: the note as big as the screen */
+.sat-play { position: absolute; inset: 0; background: var(--deep); }
+.sat-lift { position: absolute; inset: 0; transition: transform .32s var(--ease); }
+.sat-glow { position: absolute; inset: 0; }
+/* Drawn at half size and scaled up: a quarter of the memory, and the edge is softer by less than a pixel or two. */
+.sat-glow i {
+  position: absolute; left: 50%; top: 50%; width: var(--w); height: var(--h);
+  margin: calc(var(--h) / -2) 0 0 calc(var(--w) / -2);
+  border-radius: 50%; will-change: transform;
+}
+.sat-mid { background: var(--mid); }
+.sat-head { background: var(--device); }
+.sat-ring { border: calc(var(--h) * .018) solid var(--device); opacity: 0; }
+
+.sat-who { position: absolute; inset: 0; pointer-events: none; color: var(--on-device); transition: transform 3s linear; }
+.sat-who .sat-line { left: -60%; right: -60%; height: 3px; margin-top: 0; background: currentColor; }
+.sat-big, .sat-under { position: absolute; left: 0; right: 0; text-align: center; }
+.sat-big { bottom: 50%; font-weight: 740; letter-spacing: -.05em; line-height: .86; padding-bottom: .1em; white-space: nowrap; }
+.sat-big span { display: block; }
+.sat-under { top: calc(50% + 16px); display: grid; gap: 4px; justify-items: center; }
+.sat-small { font-size: var(--small, 24px); font-weight: 650; letter-spacing: -.025em; line-height: 1.1; }
+.sat-state { font-size: clamp(19px, 2.7vmin, 32px); font-weight: 550; max-width: 17em; text-wrap: balance; line-height: 1.25; }
+
+/* Silent (nothing plays, or muted): the hollow note, dark inside, so it costs hardly any light. */
+.sat[data-note=hollow] .sat-play { background: var(--bg); }
+.sat[data-note=hollow] :is(.sat-mid, .sat-head) { opacity: 0; }
+.sat[data-note=hollow] .sat-ring { opacity: 1; }
+/* Lost and on its way back: it breathes slowly, asleep rather than broken. */
+.sat[data-returning] .sat-glow { animation: sat-doze 5s ease-in-out infinite; }
+@keyframes sat-doze { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.sat[data-note=hollow] .sat-who { color: var(--device); }
+.sat[data-note=hollow] .sat-state { color: var(--text); }
+
+.sat-hint {
+  position: absolute; left: 50%; bottom: calc(var(--safe-b) + 8px); transform: translateX(-50%);
+  padding: 10px 18px; border-radius: 99px; background: #0E0F11; color: var(--text); white-space: nowrap;
+  pointer-events: none; transition: opacity .6s;
+}
+.sat-hint.gone, .sat[data-note=hollow] .sat-hint { opacity: 0; }
+
+/* A lying phone is looked at now and then, not all the time. The light goes down, the name turns light to stay readable. */
+.sat-shade { position: absolute; inset: -60%; background: #000; opacity: 0; pointer-events: none; transition: opacity 4s; }
+.sat[data-dim] .sat-shade { opacity: .6; }
+.sat[data-dim] .sat-who { opacity: .75; }
+.sat[data-dim]:not([data-note=hollow]) .sat-who { color: var(--text); }
+.sat:not([data-dim]) .sat-shade { transition-duration: .25s; }
+
+/* For film evenings: black, and a note no bigger than a fingertip. */
+.sat-ember { position: absolute; inset: 0; background: #000; transition: transform 3s linear; }
+.sat-ember i {
+  position: absolute; left: 50%; top: 50%; width: 42px; height: 30px; margin: -15px 0 0 -21px; border-radius: 50%;
+  background: var(--device); opacity: .14; transform: rotate(var(--tilt)); will-change: opacity;
+}
+
+.sat-tap { position: absolute; inset: 0; width: 100%; border: 0; padding: 0; background: none; }
+.sat-tap:focus-visible { outline-offset: -8px; outline-color: var(--text); }
+
+/* ---------------------------------------------------------------- before it plays */
+.sat-top {
+  position: absolute; z-index: 1; left: var(--safe-x); right: var(--safe-x); top: var(--safe-t);
+  display: flex; align-items: center; justify-content: space-between; min-height: 32px;
+}
+.sat-mark { display: flex; align-items: center; gap: 10px; font-size: var(--s-lead); font-weight: 650; letter-spacing: -.02em; }
+.sat-mark svg { width: 30px; height: 30px; }
+.sat-room { color: var(--text-2); }
+.sat-room b { color: var(--text); font-weight: 650; letter-spacing: .06em; margin-left: 6px; }
+
+.sat-ready { position: absolute; inset: 0; }
+.sat-ask {
+  position: absolute; left: var(--safe-x); right: var(--safe-x); bottom: calc(50% + var(--go) * .38 + 12px);
+  font-size: clamp(30px, 9vw, 52px); font-weight: 680; letter-spacing: -.04em; line-height: .98; text-align: center;
+}
+.sat-go {
+  position: absolute; left: 50%; top: 50%; width: var(--go); aspect-ratio: 1.42; padding: 0; border: 0;
+  border-radius: 50%; background: var(--text); color: var(--bg);
+  transform: translate(-50%, -50%) rotate(var(--tilt)); transition: transform .25s var(--ease), background .15s;
+}
+.sat-go span {
+  display: block; transform: rotate(calc(var(--tilt) * -1));
+  font-size: clamp(38px, 7.4vh, 72px); font-weight: 720; letter-spacing: -.045em; line-height: 1;
+}
+.sat-go:hover { background: #fff; }
+.sat-go:active { transform: translate(-50%, -50%) rotate(var(--tilt)) scale(.94); }
+.sat-go:focus-visible { outline-offset: 6px; }
+.sat-below {
+  position: absolute; left: var(--safe-x); right: var(--safe-x); top: calc(50% + var(--go) * .38 + 4px);
+  display: grid; justify-items: center; gap: 14px; text-align: center; color: var(--text-2);
+}
+.sat-called { display: grid; gap: 2px; width: min(100%, 360px); }
+.sat-called input {
+  width: 100%; height: 56px; padding: 0; border: 0; border-bottom: 2px solid var(--line-strong); border-radius: 0; outline: 0;
+  background: none; color: var(--text); text-align: center; font-size: 26px; font-weight: 600; letter-spacing: -.02em;
+  -webkit-user-select: text; user-select: text;
+}
+.sat-called input:hover { border-color: var(--text-3); }
+.sat-called input:focus { border-color: var(--text); }
+
+/* ---------------------------------------------------------------- on the way there, and when something is wrong */
+.sat-wait { position: absolute; inset: 0; }
+.sat-note { position: absolute; left: 50%; top: 50%; width: 104px; height: 73px; margin: -36.5px 0 0 -52px; transition: transform .9s var(--ease), opacity .5s; }
+.sat-note i {
+  display: block; width: 100%; height: 100%; border-radius: 50%; border: 9px solid var(--device); background: var(--bg);
+  transform: rotate(var(--tilt));
+}
+.sat-host { --device: var(--text); transform: translateX(49px); }
+.sat-host i { background: var(--device); }
+.sat-mine { transform: translateX(-49px); }
+.sat-wait[data-step=searching] .sat-host { opacity: 0; transform: translateX(60vw); }
+.sat-wait[data-step=searching] .sat-mine { transform: none; }
+.sat-wait[data-step=searching] .sat-mine i { animation: sat-look 5.2s ease-in-out infinite; }
+.sat-wait[data-step=connecting] .sat-mine { transform: translateX(-32vw); }
+.sat-wait[data-step=syncing] .sat-mine i { animation: sat-settle 2.6s linear infinite; }
+/* Two networks that do not let each other in: a bar line between the notes. */
+.sat-bar {
+  position: absolute; left: 50%; top: 50%; width: 5px; height: 132px; margin: -66px 0 0 -2.5px; background: var(--text);
+  opacity: 0; transform: scaleY(0); transition: transform .5s var(--ease), opacity .2s;
+}
+.sat-wait[data-step=blocked] .sat-bar { opacity: 1; transform: none; }
+.sat-wait[data-step=blocked] .sat-host { transform: translateX(84px); }
+.sat-wait[data-step=blocked] .sat-mine { transform: translateX(-84px); }
+.sat-wait[data-step=over] .sat-host { opacity: 0; transform: translateX(60vw); }
+.sat-wait[data-step=over] .sat-mine { transform: translateY(-84px); } /* off the line: no longer part of it */
+@keyframes sat-look {
+  0%, 100% { transform: translateX(-26vw) rotate(var(--tilt)); }
+  50% { transform: translateX(26vw) rotate(var(--tilt)); }
+}
+@keyframes sat-wander {
+  0%, 100% { transform: translateX(-9vw) rotate(var(--tilt)); }
+  50% { transform: translateX(9vw) rotate(var(--tilt)); }
+}
+@keyframes sat-settle { /* out of step, and less so every time */
+  0% { transform: translateY(0) rotate(var(--tilt)); animation-timing-function: ease-out; }
+  10% { transform: translateY(-46px) rotate(var(--tilt)); animation-timing-function: ease-in-out; }
+  28% { transform: translateY(34px) rotate(var(--tilt)); animation-timing-function: ease-in-out; }
+  45% { transform: translateY(-20px) rotate(var(--tilt)); animation-timing-function: ease-in-out; }
+  60% { transform: translateY(10px) rotate(var(--tilt)); animation-timing-function: ease-in-out; }
+  74%, 100% { transform: translateY(0) rotate(var(--tilt)); }
+}
+.sat-words {
+  position: absolute; left: var(--safe-x); right: var(--safe-x); top: calc(50% + 72px);
+  display: grid; justify-items: center; gap: 10px; text-align: center;
+}
+.sat-words h1 { font-size: clamp(32px, 9.4vw, 56px); font-weight: 680; letter-spacing: -.04em; line-height: 1; }
+.sat-words p { max-width: 25em; font-size: 17px; color: var(--text-2); text-wrap: balance; }
+.sat-words p + p { margin-top: 8px; }
+.sat-acts {
+  position: absolute; left: var(--safe-x); right: var(--safe-x); bottom: var(--safe-b);
+  display: flex; gap: 12px; justify-content: center;
+}
+.sat-acts .btn { flex: 1 1 0; max-width: 260px; }
+
+/* ---------------------------------------------------------------- the controls */
+.sat-sheet {
+  position: absolute; z-index: 3; left: 50%; bottom: 0; width: min(100%, 520px); max-height: 92%; overflow-y: auto;
+  overscroll-behavior: contain; padding: 22px max(20px, env(safe-area-inset-right)) var(--safe-b) max(20px, env(safe-area-inset-left));
+  display: grid; gap: 20px;
+  background: var(--panel); border-radius: 26px 26px 0 0;
+  transform: translate(-50%, 102%); visibility: hidden;
+  transition: transform .32s var(--ease), visibility 0s .32s;
+}
+.sat-sheet.open { transform: translate(-50%, 0); visibility: visible; transition-delay: 0s; }
+.sat-sheet h2 { font-size: 17px; letter-spacing: -.01em; }
+
+.sat-vol { display: grid; grid-template-columns: 68px 1fr; gap: 10px; }
+.sat-mute { min-height: 68px !important; padding: 0 !important; background: var(--raised); border-color: transparent; }
+.sat-mute[aria-pressed=true] { background: var(--device); color: var(--on-device); }
+.sat-mute svg { width: 28px; height: 28px; }
+.sat-slide { position: relative; height: 68px; }
+.sat-slide span { position: absolute; right: 18px; top: 0; line-height: 68px; font-size: 19px; font-weight: 650; color: var(--text); pointer-events: none; }
+.sat-slide[data-full] span { color: var(--on-device); }
+.sat-slide input { display: block; height: 68px; border-radius: var(--r-m); touch-action: none; }
+.sat-slide input::-webkit-slider-runnable-track {
+  height: 68px; border-radius: var(--r-m);
+  background: linear-gradient(to right, var(--device) var(--fill), var(--raised) var(--fill));
+}
+.sat-slide input::-webkit-slider-thumb { width: 14px; height: 68px; margin: 0; border-radius: 0; background: none; }
+.sat-slide input::-moz-range-track { height: 68px; border-radius: var(--r-m); background: var(--raised); }
+.sat-slide input::-moz-range-progress { height: 68px; border-radius: var(--r-m) 0 0 var(--r-m); background: var(--device); }
+.sat-slide input::-moz-range-thumb { width: 14px; height: 68px; border-radius: 0; background: none; }
+
+.sat-time { display: grid; gap: 10px; }
+.sat-time header { display: flex; align-items: baseline; gap: 12px; min-height: 26px; }
+.sat-time output { margin-left: auto; font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.sat-zero { border: 0; background: none; padding: 4px 0; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.sat-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px; }
+.sat-steps div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sat-steps span { grid-column: 1 / -1; color: var(--text-2); }
+.sat-steps div:last-child span { text-align: right; }
+.sat .sat-steps .btn { min-height: 62px; padding: 0; background: var(--raised); border-color: transparent; font-size: 20px; font-weight: 650; }
+.sat .sat-steps .btn:active { background: var(--line-strong); }
+.sat-tip { color: var(--text-2); }
+
+.sat-foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.sat .sat-foot .btn { padding: 0 2px; min-height: 52px; font-size: 15px; }
+.sat-foot .btn[aria-pressed=true], .sat-foot .btn[aria-expanded=true] { background: var(--raised); border-color: var(--text-3); }
+.sat-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 20px; margin: 0; }
+.sat-facts dt { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sat-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- "which one is it?" */
+.sat-flash { position: absolute; inset: 0; z-index: 4; background: #fff; color: #0E0F11; opacity: 0; pointer-events: none; }
+
+/* ---------------------------------------------------------------- lying on its side */
+@media (max-height: 520px) and (min-aspect-ratio: 13/10) {
+  .sat { --go: min(40vw, 74vh); }
+  .sat-ask { left: var(--safe-x); right: 52%; bottom: calc(50% + 12px); text-align: left; font-size: 34px; }
+  .sat-go { left: 74%; }
+  .sat-go span { font-size: 52px; }
+  .sat-below { left: var(--safe-x); right: 52%; top: calc(50% + 14px); justify-items: start; text-align: left; gap: 10px; }
+  .sat-called input { text-align: left; height: 48px; }
+
+  .sat-note { width: 88px; height: 62px; margin: -31px 0 0 -44px; left: 74%; }
+  .sat-host { transform: translateX(42px); }
+  .sat-mine { transform: translateX(-42px); }
+  .sat-bar { left: 74%; }
+  .sat-wait[data-step=connecting] .sat-mine { transform: translateX(-18vw); }
+  .sat-wait[data-step=searching] .sat-mine i { animation-name: sat-wander; }
+  .sat-words { right: 52%; top: auto; bottom: calc(50% + 12px); justify-items: start; text-align: left; }
+  .sat-words h1 { font-size: 34px; }
+  .sat-words div { position: absolute; top: calc(100% + 24px); }
+  .sat-words p { text-wrap: wrap; font-size: 16px; }
+  .sat-words p + p { margin-top: 2px; }
+  .sat-acts { right: 52%; justify-content: start; }
+
+  .sat-sheet { left: auto; right: 0; bottom: 0; top: 0; max-height: none; width: min(56%, 440px); border-radius: 26px 0 0 26px; gap: 14px; padding-top: 18px; align-content: start; transform: translateX(102%); }
+  .sat-sheet.open { transform: none; }
+  .sat-tip { display: none; }
+  .sat .sat-steps .btn { min-height: 52px; }
+}
+
+/* On a tablet or a computer everything is seen from further away. */
+@media (min-width: 700px) and (min-height: 521px) {
+  .sat-words p, .sat-below { font-size: 19px; }
+  .sat-note { width: 164px; height: 115px; margin: -57.5px 0 0 -82px; }
+  .sat-note i { border-width: 14px; }
+  .sat-host { transform: translateX(77px); }
+  .sat-mine { transform: translateX(-77px); }
+  .sat-words { top: calc(50% + 116px); }
+  .sat-wait[data-step=over] .sat-mine { transform: translateY(-130px); }
+  .sat-bar { width: 7px; height: 200px; margin: -100px 0 0 -3.5px; }
+  .sat-wait[data-step=blocked] .sat-host { transform: translateX(126px); }
+  .sat-wait[data-step=blocked] .sat-mine { transform: translateX(-126px); }
+  .sat-sheet { bottom: 24px; border-radius: 26px; padding: 26px; transform: translate(-50%, calc(100% + 40px)); }
+}
+/* Wide: the controls stand beside the name, not below it. */
+@media (min-aspect-ratio: 13/10) and (min-height: 521px) {
+  .sat-sheet { left: auto; right: 24px; width: 460px; transform: translateX(calc(100% + 40px)); }
+  .sat-sheet.open { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sat-note i { animation: none !important; transform: rotate(var(--tilt)) !important; }
+  .sat-wait[data-step=searching] .sat-mine { transform: translateX(-22vw); }
+}

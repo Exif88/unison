@@ -1,0 +1,223 @@
+# Unison: the plan and the contracts
+
+One device plays something. Other devices open the same page, attach to it, and play exactly the same sound at exactly
+the same moment. Music first; films with the phones around you as surround speakers second.
+
+Free, static, no account, no install, no build step: plain ES modules served by GitHub Pages.
+
+## The idea that makes it work
+
+The captured sound is late the moment it leaves the first device. So **nobody plays it live**: every device, the host
+included, plays each sample at `capture time + delay` on one shared clock. The delay is the same for everybody, so
+being "late" is invisible. The tab that is captured is silenced (`suppressLocalAudioPlayback`), and the host plays the
+delayed copy through the same player as every satellite.
+
+```
+ tab / system / file / mic
+        │  capture worklet, 10 ms frames, each stamped with a host time (pts)
+        ▼
+   Opus (or PCM) packets ──── WebRTC data channel, direct over the Wi-Fi ───► satellite 1..n
+        │                                                                        │
+        ▼                                                                        ▼
+   host's own Player                                                          Player
+   plays pts at host time pts + delay              plays pts at host time pts + delay (host time from its Clock)
+```
+
+**It has to work anywhere, not only in one Wi-Fi:** also outdoors, with every device on its own mobile network. Direct
+connections come first (same Wi-Fi, a phone's hotspot, IPv6, friendly routers). Mobile networks often block them, so
+there is a second way: our own relay (`relay/`), which passes the encrypted sound on. The change between the two happens
+by itself. Mobile networks also mean more delay and more jitter (round trips of 40–150 ms, spikes to 500 ms), so the
+room's delay has to be able to grow to a second or more, and small packets count: mobile data costs money.
+
+WebRTC media tracks are not used for sound: the browser picks its own jitter buffer per device and they never line up.
+
+## Ground rules for every module
+
+- **Plain ES modules, no build, no framework, no CDN at run time.** A library only if really needed, vendored in
+  `vendor/` with its licence. Everything must work from a sub-path (`https://x.github.io/unison/`): relative URLs only,
+  worklets loaded with `new URL('./x.js', import.meta.url)`.
+- **Browsers:** host = Chrome/Edge on a computer (tab capture). Satellites = Safari on iOS 16.4+, Chrome on Android,
+  any current desktop browser. A phone can also be host with its own files. Feature-detect, never sniff for a feature.
+- **The host page usually sits in a background tab** while somebody uses Spotify in another one. Never drive sound or
+  sync from `setTimeout`, `setInterval` or `requestAnimationFrame`: drive it from worklet messages and data channel
+  messages, which are not throttled. Timers are fine for slow housekeeping (1 s or longer), rAF only for drawing.
+- **No allocation in the audio thread** where it can be avoided. No clicks: every jump is a short crossfade.
+- **Sample rate 48000** on the wire. A context may run at another rate; the player resamples.
+- Units: **milliseconds** for all times in the API, samples only inside worklets. Levels 0..1.
+- Comments say why, not what. English everywhere (UI, code).
+- Every module has a test under `dev/test/<module>.test.mjs` (plain `node --test`), or a lab page
+  `dev/lab/<module>.html` run through `dev/lab.mjs` when it needs a browser.
+
+## Time
+
+`now()` in `js/time.js` = `performance.timeOrigin + performance.now()`: this device's **local ms**.
+**Host ms** = the host's `now()`. `pts` of a packet = host ms at which its first sample was captured, smoothed so it
+advances exactly like the capture clock does (no jitter from message timing).
+
+Playing rule: the sample with `pts` leaves the speaker at host ms `pts + delay + trim`. Trim is per device (positive =
+later), stored per device, set by hand or by the microphone tuning.
+
+## Files and owners
+
+| # | Owner | Files |
+|---|---|---|
+| 1 | Signal | `js/net/signal.js`, `js/net/mqtt.js`, `js/net/crypto.js`, `js/net/pipe.js`, `relay/` (own relay for the NAS) |
+| 2 | Link | `js/net/link.js` |
+| 3 | Clock | `js/sync/clock.js` |
+| 4 | Capture | `js/audio/source.js`, `js/audio/capture-worklet.js`, `js/audio/encoder.js` |
+| 5 | Player | `js/audio/player.js`, `js/audio/player-worklet.js` |
+| 6 | Tuning | `js/sync/tuning.js`, `js/sync/chirp.js` |
+| 7 | Host view | `js/ui/home-view.js`, `js/ui/host-view.js`, `js/ui/tooltip.js`, `css/host.css`, `fonts/` |
+| 8 | Satellite view | `js/ui/sat-view.js`, `js/ui/platform.js`, `js/ui/qr.js`, `css/sat.css`, `manifest.webmanifest`, `sw.js`, `icons/` |
+| 9 | Room | `js/ui/room-map.js`, `js/audio/mix.js`, `css/room.css` |
+| 10 | Cinema | `js/ui/cinema.js`, `js/video/`, `css/cinema.css` |
+| – | Integrator (main session) | everything else: `PLAN.md`, `README.md`, `index.html`, `js/app.js`, `js/config.js`, `js/time.js`, `js/net/packet.js`, `js/session/`, `css/base.css`, `dev/lab.mjs`, `dev/serve.mjs`, end-to-end tests |
+
+Touch only your own files (plus your tests). Something wrong in a contract or in somebody else's file: say so in your
+report, do not edit it. Do not run git commands that write; the integrator commits.
+
+## Contracts
+
+### Packet (`js/net/packet.js`, done)
+`encodePacket(frame, {codec, prev}) → ArrayBuffer`, `decodePacket(buf) → {codec, channels, flags, seq, pts, frames,
+data: Uint8Array, prev: Uint8Array|null}`. `prev` is the payload of the packet before (cheap repair of one lost
+packet). Codec 0 = PCM16 interleaved, 1 = Opus. Flag bit 0 = the stream starts anew here (new source, gap).
+
+### 1 Signal: finding each other without a server
+```js
+openSignal({ room, role: 'host'|'sat', id, relays? }) → signal
+signal.send(to, data)          // to = peer id, or 'host'. data = small JSON (SDP, candidates)
+signal.onmessage = ({ from, data }) => {}
+signal.onstate   = ({ up, total, relays: [{ url, state }] }) => {}
+signal.close()
+```
+Public MQTT-over-WebSocket brokers, several at once, everything sent to all, duplicates dropped. Topic = hash of the
+room code, content encrypted with a key derived from the room code (AES-GCM), so a broker sees only noise. Reconnects
+by itself. `relays` may also hold `ws(s)://` URLs of our own relay (`relay/`): a single-file program for the NAS that
+speaks the same small MQTT subset and can also serve the site itself.
+
+### 1b Pipe: the second way, through our own relay
+```js
+openPipe({ url, room, role: 'host'|'sat', id }) → pipe        // url: SOUND_RELAY in js/config.js
+pipe.send(channel, data, to)     // channel 'ctrl' | 'audio' | 'clock', data ArrayBuffer or (ctrl) object,
+                                 // to = [ids] or 'host'. One upload, however many receivers: the relay fans out
+pipe.onmessage = ({ channel, from, data, at }) => {}          // at = now() taken first thing on arrival
+pipe.onstate = state => {}       // 'connecting' | 'open' | 'lost' (keeps trying) | 'closed'
+pipe.buffered                    // bytes waiting here
+pipe.close()
+```
+Everything is encrypted end to end with the room key; the relay sees ids, channel and size. It never queues sound for a
+slow receiver: old sound is dropped, `ctrl` is kept, `clock` goes first and is never delayed behind sound.
+
+### 2 Link: one connection per satellite, a star with the host in the middle
+```js
+new HostHub({ signal }) → hub
+hub.onjoin = peer => {}; hub.onleave = (peer, reason) => {}
+peer.id, peer.state, peer.path            // path: 'direct' (same network) | 'internet' | 'relay' | 'unknown'
+peer.send(obj); peer.oncontrol = obj => {}
+peer.sendAudio(buf)                       // drops instead of queueing when the channel backs up
+peer.rtt                                  // ms, latest
+peer.close()
+hub.sendAudio(buf, ids)                   // the way to send sound: direct peers one by one, relayed ones in one upload
+hub.close()
+
+new SatLink({ signal }) → link
+link.onstate = state => {}                // 'searching' | 'connecting' | 'open' | 'lost' (it keeps trying) | 'closed'
+link.oncontrol = obj => {}; link.send(obj)
+link.onaudio = (buf, arrivalLocalMs) => {}
+link.sendClock(buf); link.onclock = (buf, arrivalLocalMs) => {}
+link.close()
+```
+Three data channels: `ctrl` (ordered, reliable, JSON), `audio` (unordered, short packet life), `clock` (unordered, no
+retransmit). The hub answers clock pings itself, at once, with `answerPing` from the clock module. The satellite makes
+the offer and repeats it until a host answers. A satellite that reloads or comes back takes over its old place (same id).
+
+### 3 Clock
+```js
+answerPing(buf, arrivalLocalMs) → ArrayBuffer         // host side, stateless
+new Clock({ send: buf => {} }) → clock                // satellite side
+clock.start(); clock.stop(); clock.handle(buf, arrivalLocalMs)
+clock.toHost(localMs); clock.toLocal(hostMs)          // continuous: never jumps once ready, it slews
+clock.ready                                           // boolean
+clock.stats → { offset, rtt, jitter, skewPpm, errorMs }
+Clock.identity()                                      // the host's own: same interface, offset 0
+```
+
+### 4 Capture
+```js
+await createSource(kind, { ctx, file, deviceId, onended }) → source
+   // kind: 'tab' (getDisplayMedia: a tab, or the whole computer's sound) | 'file' | 'mic' | 'test'
+source.kind, source.title, source.surface    // 'browser' | 'monitor' | 'window' | null
+source.node                                  // AudioNode, stereo
+source.videoTrack                            // or null
+source.localMuted                            // true when the browser silences the original on this device
+source.controls                              // null, or for files { play, pause, seek, duration, position, paused, next, prev, list }
+source.stop()
+
+new Encoder({ ctx }) → enc; await enc.init()
+enc.setInput(node | null)
+enc.want({ opus: boolean, pcm: boolean })    // which formats somebody needs right now
+enc.onpacket = ({ opus: ArrayBuffer|null, pcm: ArrayBuffer|null, seq, pts, silent }) => {}   // ready to send
+enc.onlevel = ({ rms, peak }) => {}
+Encoder.canOpus() → Promise<boolean>
+```
+
+### 5 Player
+```js
+new Player({ ctx, clock, mixNode }) → player; await player.init()
+player.push(packetBuf, arrivalLocalMs)
+player.delay = ms; player.trim = ms; player.gain = 0..1; player.muted = bool      // all smooth, no clicks
+player.onstats = s => {}     // about 4 per second, driven by the worklet:
+   // { state: 'empty'|'filling'|'playing', errorMs, bufferMs, lost, late, outLatencyMs, needMs, ratePpm }
+   // needMs = the smallest delay this device could manage right now (transit p99 + output latency + safety)
+player.onlevel = ({ rms, peak, low }) => {}    // about 30 per second, matched to what leaves the speaker
+player.playAt(samples: Float32Array, hostMs) // tuning clicks: same output path, same timing maths, ignores trim & delay
+player.stop()
+Player.canOpus() → Promise<boolean>
+```
+`mixNode` comes from Room (below) and sits between the player worklet and `ctx.destination`.
+
+### 6 Tuning: the microphone lines everybody up
+```js
+await tune({ ctx, micStream?, devices: [{ id, name, play(samples, hostMs) }], now, onprogress, signal: AbortSignal })
+   → { [id]: { offsetMs, confidence, heard: boolean } }
+```
+The microphone sits on the host (where you listen). Every device plays short chirps in turn at planned host times; the
+recording says how late each one really arrives. Only differences matter, so the microphone's own delay cancels out.
+The session turns offsets into trims.
+
+### 9 Room
+```js
+createMixNode(ctx) → { input: AudioNode, output: AudioNode, set(mix, { rampMs }) }
+mixFor(role, options) → mix          // role: 'all' | 'left' | 'right' | 'center' | 'rear-left' | 'rear-right' | 'sub'
+roleForPosition({ x, y }) → role     // listener at 0,0, screen at the top, x and y in -1..1
+createRoomMap(el, { onmove(id, {x, y}), onselect(id), onrole(id, role) }) → { update(devices, { layout, selected }), destroy() }
+```
+`layout`: `'party'` (everybody plays everything) or `'surround'` (position decides).
+
+### 10 Cinema
+```js
+createCinema({ host }) → cinema       // host = the session from js/session/host.js
+cinema.open(container); cinema.close(); cinema.state
+```
+The picture, delayed by exactly the same `delay` as the sound: from the captured tab's video track, or from a film file.
+
+### Session (integrator): what the views talk to
+`createHostSession()` and `createSatSession()` return `{ state, subscribe(fn) → unsubscribe, ...actions }`. `state` is a
+plain object, replaced on change. `js/session/mock.js` has the same shape with moving data: develop views with
+`index.html?mock` (host) and `index.html?mock#K7MX2P` (satellite). The exact shape is documented at the top of
+`js/session/mock.js`; it is the contract for the views.
+
+## Look
+
+Dark room, phones glowing around you. The page itself is quiet and nearly without colour; **every colour on it is a
+device**. Each device gets its own colour when it attaches: the phone's whole screen glows in it and breathes with the
+music (all in unison, so you see the sync), and the same colour marks it in the host's list and in the room map, so
+"the pink one, back left" needs no label. Tokens in `css/base.css`; use them, add none without a reason.
+
+- Host view is made for a wide laptop screen: use the width, side by side, one screen without scrolling. It folds down.
+- Satellite view is made for a phone in one hand: one thing on the screen, big targets.
+- Rows of devices sit in one shared column grid: the same field at the same place in every row, numbers right-aligned
+  with `tabular-nums`.
+- Words: short and plain. "Attach", "4 devices in sync". No jargon ("jitter", "peer", "codec") outside the details panel.
+- No emoji, no gradients for decoration, respects `prefers-reduced-motion`.

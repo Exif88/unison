@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Does the lab itself work?</title>
+<script type="module">
+// Checks that a hidden, muted Chrome really runs sound at real speed and knows Opus.
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await new Promise(r => setTimeout(r, 700)); // the device needs a moment to start
+const t0 = performance.now(), c0 = ctx.currentTime;
+await new Promise(r => setTimeout(r, 2000));
+const speed = (ctx.currentTime - c0) / ((performance.now() - t0) / 1000);
+const opus = await AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000, opus: { frameDuration: 10000 } });
+window.done = { ok: ctx.state === 'running' && Math.abs(speed - 1) < 0.02, state: ctx.state, speed, opus10ms: opus.supported,
+  base: ctx.baseLatency, out: ctx.outputLatency };
+</script>

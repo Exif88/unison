@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cinema reader</title>
+<script type="module">
+// Captures a tab and writes down which numbered picture was due on its screen when (Chrome's own stamp, in ms).
+import { watchTrack } from './cinema-watch.js';
+window.read = async ({ seconds }) => {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60 }, width: { max: 1920 }, height: { max: 1080 } }, audio: false });
+  const rows = watchTrack(stream.getVideoTracks()[0]);
+  window.reading = true;
+  await new Promise(r => setTimeout(r, seconds * 1000));
+  stream.getTracks().forEach(t => t.stop());
+  return rows;
+};
+window.ready = true;
+</script>

@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Satellite view: every state side by side</title>
+<!-- For looking, not for testing: sat-sheet.html?size=390x844&zoom=.5&only=playing,quiet -->
+<style>
+  body { margin: 0; padding: 12px; background: #444; font: 13px system-ui; color: #fff; display: flex; flex-wrap: wrap; gap: 14px; }
+  figure { margin: 0; }
+  div { overflow: hidden; }
+  iframe { border: 0; transform-origin: 0 0; display: block; }
+</style>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const [w, h] = (q.get('size') || '390x844').split('x').map(Number);
+const zoom = +(q.get('zoom') || .5);
+const surround = { layout: 'surround', role: 'rear-left', name: 'iPhone', color: '#5AB8FF' };
+const click = (doc, words) => [...doc.querySelectorAll('button')].find(b => b.textContent === words)?.click();
+const beat = l => win => { win.unison.levels = () => l; };
+const kick = beat({ rms: .55, peak: .9, low: .8 });
+const calm = beat({ rms: .2, peak: .3, low: .04 });
+// name: [phase, state, what else to do]
+const STATES = {
+  ready: ['ready'],
+  searching: ['searching'], connecting: ['connecting'], syncing: ['syncing'],
+  playing: ['playing', {}, calm],
+  kick: ['playing', {}, kick],
+  surround: ['playing', surround, kick],
+  long: ['playing', { name: 'Grandma’s old iPad in the kitchen', color: '#B8E04A' }, calm],
+  quiet: ['quiet', { color: '#FF7AC6', name: 'Pixel 9' }],
+  muted: ['playing', { muted: true, color: '#FFB52E', name: 'Jonas' }],
+  controls: ['playing', { trim: 12 }, (win, doc) => { kick(win); doc.querySelector('.sat-tap').click(); }],
+  details: ['playing', { trim: -140, color: '#3FDCA5' }, (win, doc) => { kick(win); doc.querySelector('.sat-tap').click(); click(doc, 'Details'); }],
+  dark: ['playing', {}, (win, doc) => { kick(win); doc.querySelector('.sat-tap').click(); click(doc, 'Dark screen'); doc.querySelector('.sat-tap').click(); win.localStorage.clear(); }],
+  dim: ['playing', {}, (win, doc) => { kick(win); doc.querySelector('.sat').dataset.dim = ''; }],
+  late: ['playing', { needMs: 390, delay: 350, inSync: false }, calm],
+  paused: ['playing', {}, win => win.unison.mockSet({ phase: 'ready' })],
+  lost: ['lost'], blocked: ['blocked'], detached: ['detached'], kicked: ['kicked'],
+  error: ['error', { error: { code: 'failed', message: 'The operation is not supported.' } }],
+};
+const only = q.get('only')?.split(',') || Object.keys(STATES);
+for (const name of only) {
+  const [phase, state, then] = STATES[name];
+  const fig = document.createElement('figure');
+  fig.innerHTML = `${name}<div style="width:${w * zoom}px;height:${h * zoom}px"><iframe width="${w}" height="${h}" style="transform:scale(${zoom})"></iframe></div>`;
+  const frame = fig.querySelector('iframe');
+  frame.src = `/index.html?mock&phase=${phase}#K7MX2P`;
+  frame.onload = async () => {
+    const win = frame.contentWindow;
+    while (!win.unison) await new Promise(r => setTimeout(r, 50));
+    if (state) win.unison.mockSet(state);
+    await new Promise(r => setTimeout(r, 400));
+    then?.(win, frame.contentDocument);
+  };
+  document.body.append(fig);
+}
+</script>

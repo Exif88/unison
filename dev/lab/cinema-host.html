@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cinema host</title>
+<link rel="stylesheet" href="../../css/base.css">
+<link rel="stylesheet" href="../../css/host.css">
+<link rel="stylesheet" href="../../css/cinema.css">
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+// The cinema with everything real around it (source, encoder with its time stamps) except the other devices. Used by
+// cinema-sync.mjs. window.open(kind) starts, window.beeps holds the host ms at which each beep was captured.
+import { COLORS } from '../../js/config.js';
+import { now } from '../../js/time.js';
+import { createStore } from '../../js/session/store.js';
+import { createSource } from '../../js/audio/source.js';
+import { Encoder } from '../../js/audio/encoder.js';
+import { decodePacket } from '../../js/net/packet.js';
+import { createCinema } from '../../js/ui/cinema.js';
+import { watchTrack } from './cinema-watch.js';
+
+const names = ['Notebook', 'Mia’s iPhone', 'Pixel 9', 'iPad kitchen'];
+const store = createStore({
+  phase: 'idle', source: null, delay: { mode: 'manual', ms: 200, needMs: 60 },
+  devices: names.map((name, i) => ({ id: 'd' + i, self: !i, name, kind: 'phone', color: COLORS[i].hex, state: 'ok', muted: false })),
+});
+let source = null, engine = null, level = 0;
+const host = {
+  get state() { return store.state; }, subscribe: store.subscribe, get engine() { return engine; },
+  levels: () => ({ rms: level, peak: level, low: 0 }),
+  setDelay(mode, ms) { store.set({ delay: { mode, ms: ms ?? 90, needMs: 60 } }); },
+};
+// ?onpage: as in a browser without MediaStreamTrackProcessor, where the page itself has to take the pictures.
+if (new URLSearchParams(location.search).has('onpage')) delete globalThis.MediaStreamTrackProcessor;
+window.host = host;
+window.beeps = [];
+const cinema = window.cinema = createCinema({ host });
+
+window.start = async (kind, { watch = false } = {}) => {
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  const encoder = new Encoder({ ctx });
+  await encoder.init();
+  await ctx.resume();
+  encoder.want({ opus: false, pcm: true });
+  let last = -1e9;
+  encoder.onpacket = ({ pcm }) => {
+    const p = decodePacket(pcm), v = new DataView(p.data.buffer, p.data.byteOffset, p.data.byteLength);
+    let sum = 0;
+    for (let i = 0; i < p.frames; i++) {
+      const s = v.getInt16(i * p.channels * 2, true) / 32768;
+      sum += s * s;
+      if (Math.abs(s) > 0.05) {
+        const t = p.pts + i / 48;
+        if (t - last > 200) window.beeps.push(t);
+        last = t;
+      }
+    }
+    level = Math.sqrt(sum / p.frames);
+  };
+  engine = { ctx, clock: null, now, delayNow: () => store.state.delay.ms, get source() { return source; } };
+  const options = {};
+  if (kind === 'file') options.files = [new File([await (await fetch('../out/cinema-film.mp4')).blob()], 'Flash film.mp4', { type: 'video/mp4' })];
+  source = await createSource(kind, { ctx, ...options, onended: () => { source = null; store.set({ source: null, phase: 'idle' }); } });
+  encoder.setInput(source.node);
+  const describe = () => ({ kind, title: source.title, surface: source.surface, localMuted: source.localMuted, hasVideo: source.hasVideo, controls: source.controls });
+  source.oncontrols = () => store.set({ source: describe() });
+  if (watch) window.rows = watchTrack(source.videoTrack);
+  store.set({ source: describe(), phase: 'live' });
+  window.source = source;
+};
+window.show = () => cinema.open(document.body);
+window.ready = true;
+</script>
+</body>
+</html>

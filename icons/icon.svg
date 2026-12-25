@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- "Unison" as musicians write it for two voices: the same note twice, side by side on one line, one stem up, one
+       down. Each note is a device, in its colour. -->
+  <rect width="512" height="512" rx="114" fill="#0E0F11"/>
+  <path d="M0 256h512" stroke="#3C4148" stroke-width="10"/>
+  <g fill="#FF6B57" stroke="#FF6B57">
+    <ellipse cx="180" cy="256" rx="84" ry="58" transform="rotate(-24 180 256)" stroke="none"/>
+    <path d="M110 276v154" stroke-width="20" stroke-linecap="round"/>
+  </g>
+  <g fill="#5AB8FF" stroke="#5AB8FF">
+    <ellipse cx="332" cy="256" rx="84" ry="58" transform="rotate(-24 332 256)" stroke="none"/>
+    <path d="M402 236V82" stroke-width="20" stroke-linecap="round"/>
+  </g>
+</svg>

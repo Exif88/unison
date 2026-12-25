@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Does the player ever click?</title>
+<script type="module">
+// A loud low tone goes through everything that can disturb a player. A click is a bend in the signal that the tone itself
+// cannot have, so every 10 ms the largest bend is compared with the tone's own.
+//
+// player-breaks.html?part=1 and ?part=2, about a minute each. ?only=lost runs what has "lost" in its name.
+import { room, fakeClock, tone, spread, bends } from './player-rig.js';
+
+const natural = (() => { let top = 0; for (let i = 1; i < 48000; i++) top = Math.max(top, Math.abs(tone(i - 1) - 2 * tone(i) + tone(i + 1))); return top; })();
+const net = { jitter: 2 };
+const results = [];
+
+// What came out between two moments of the test: the sharpest bend, how loud the quietest and the last 10 ms are, and how
+// far the end is from the sound that belongs there.
+function look(p, r, from, to, delay) {
+  const sr = p.ctx.sampleRate;
+  const frameAt = ms => { let f = p.first + p.l.length / 2; for (let i = 0; i < 4; i++) f += (r.t0 + ms - p.localOf(f)) / 1000 * sr; return Math.round(f) - p.first; };
+  const a = frameAt(from), b = frameAt(to);
+  const { top, where } = bends(p, a, b);
+  let quietest = Infinity, longest = 0, silent = 0;
+  for (let i = a; i + 480 <= b; i += 480) {
+    let m = 0;
+    for (let j = 0; j < 480; j++) m = Math.max(m, Math.abs(p.l[i + j]));
+    quietest = Math.min(quietest, m);
+    silent = m < 0.001 ? silent + 10 : 0;
+    longest = Math.max(longest, silent);
+  }
+  let miss = 0;
+  for (let i = b - 960; i < b; i++) miss = Math.max(miss, Math.abs(p.l[i] - tone((p.localOf(p.first + i) - r.t0 - delay) / r.slotMs * 480)));
+  return { bend: +(top / natural).toFixed(2), atMs: Math.round((p.localOf(p.first + where) - r.t0)), quietest: +quietest.toFixed(4), silentMs: longest, holes: p.holes.filter(f => f - p.first > a && f - p.first < b).length, endsOff: +miss.toFixed(4) };
+}
+
+const base = { signal: tone, capPpm: 20 };
+const player = (o = {}) => ({ codec: 'pcm', clock: fakeClock({ offset: 1e4, ppm: 30 }), net, ...o });
+// Both players of a room get the same treatment, the second one runs at 44100.
+const q = new URLSearchParams(location.search), only = q.get('only'), part = q.get('part');
+let count = 0;
+async function run(name, { seconds = 5, delay = 200, ends = delay, events, from = 1000, to, limit = 3, players = [player(), player({ rate: 44100 })], want = () => true, anyEnd = false }) {
+  count++;
+  if (only ? !name.includes(only) : part && (count > 7) !== (part === '2')) return;
+  const r = await room({ ...base, players, delay, seconds, events });
+  for (const p of r.list) {
+    const l = look(p, r, from, to ?? seconds * 1000 - 300, ends);
+    const s = p.stats.at(-8);
+    // The tone moves by up to 1.0 per ms. In a run this short a resampled context is only known to about 0.3 ms, by the
+    // player as well as by us; player.html?case=mixed looks longer.
+    const ok = l.bend < limit && (anyEnd || l.endsOff < (p.ctx.sampleRate === 48000 ? 0.06 : 0.35)) && want(l, p, r);
+    results.push({ ok, name, rate: p.ctx.sampleRate, codec: p.o.codec, ...l, state: s.state, lost: s.lost, late: s.late });
+    await p.ctx.close();
+  }
+}
+const each = fn => ({ list }) => list.forEach(p => fn(p.player, p));
+
+await run('nothing happens', { seconds: 4, events: [] });
+await run('the start', { seconds: 3, from: 100, events: [] });
+await run('delay up and down', { delay: 200, ends: 200, events: [
+  { at: 1500, do: each(p => { p.delay = 350; }) }, { at: 2200, do: each(p => { p.delay = 90; }) }, { at: 3000, do: each(p => { p.delay = 200; }) },
+] });
+await run('trim dragged', { delay: 200, ends: 212, events: Array.from({ length: 40 }, (_, i) => ({ at: 1500 + i * 25, do: each(p => { p.trim = (i + 1) * 0.3; }) })) });
+const wrong = () => ({ clock: fakeClock({ offset: 1e4, ppm: 30, error: 4 }) });
+await run('the clock corrects itself by 4 ms', { players: [player(wrong()), player({ ...wrong(), rate: 44100 })], events: [{ at: 2000, do: ({ list }) => list.forEach(p => { p.clock.error = 0; }) }] });
+await run('and by 1.5 ms', { players: [player(wrong()), player({ ...wrong(), rate: 44100 })], events: [{ at: 1500, do: ({ list }) => list.forEach(p => { p.clock.error = 1.5; }) }, { at: 2500, do: ({ list }) => list.forEach(p => { p.clock.error = 0; }) }] });
+await run('volume and mute', { delay: 200, events: [
+  { at: 1500, do: each(p => { p.gain = 0.2; }) }, { at: 2000, do: each(p => { p.muted = true; }) }, { at: 2600, do: each(p => { p.muted = false; p.gain = 1; }) },
+], want: l => l.quietest < 0.001 });
+await run('5 % lost, PCM', { seconds: only ? 20 : 5, delay: 200, players: [player({ net: { jitter: 2, loss: 0.05 } }), player({ rate: 44100, net: { jitter: 2, loss: 0.05 } })], events: [], limit: 6, anyEnd: true });
+await run('5 % lost, Opus', { seconds: only ? 20 : 5, delay: 200, players: [player({ codec: 'opus', net: { jitter: 2, loss: 0.05 } }), player({ codec: 'opus', rate: 44100, net: { jitter: 2, loss: 0.05 } })], events: [], limit: 6, anyEnd: true });
+await run('Wi-Fi stalls for 500 ms', { delay: 200, events: [{ at: 1800, do: r => r.stall(500) }], limit: 6, want: l => l.silentMs > 200 && l.silentMs < 400 });
+const relay = { base: 40, tcp: true, stallEvery: 1500, stallMs: [100, 300] };
+await run('mobile, relay stalls, delay too short', { seconds: 8, delay: 220, limit: 6, anyEnd: true, events: [],
+  players: [player({ codec: 'opus', net: relay }), player({ codec: 'opus', rate: 44100, net: { base: 30, wide: 50, spike: 0.01, spikeMs: 450, twice: 0.3 } })] });
+await run('source pauses for 700 ms', { delay: 200, events: [{ at: 1500, do: r => r.silence(700) }], limit: 6, want: l => l.silentMs > 550 && l.silentMs < 750 });
+await run('a new stream', { delay: 200, events: [{ at: 2000, do: r => r.flag() }], want: l => l.silentMs > 100 && l.silentMs < 260 });
+
+window.done = { ok: results.every(r => r.ok), natural, results };
+</script>

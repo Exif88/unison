@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Do several players sound like one?</title>
+<script type="module">
+// player.html?case=sync|loss|tight|mixed|mobile&seconds=30      error against the plan and between the players
+import { room, fakeClock, pulses, findPulses, spread } from './player-rig.js';
+const q = new URLSearchParams(location.search);
+const name = q.get('case') || 'sync', seconds = +(q.get('seconds') || 30);
+const net = { jitter: 4, loss: 0 };
+const A = { offset: 5e5, ppm: 40 }, B = { offset: -123456.7, ppm: -60 }, C = { offset: 77.7, ppm: 15 };
+const cases = {
+  sync: { delay: 350, players: [{ codec: 'opus', clock: A, net }, { codec: 'opus', clock: B, net }, { codec: 'pcm', clock: C, net }] },
+  loss: { delay: 350, players: [{ codec: 'opus', clock: A, net: { ...net, loss: 0.05 } }, { codec: 'opus', clock: B, net: { ...net, loss: 0.05 } }, { codec: 'pcm', clock: C, net: { ...net, loss: 0.05 } }] },
+  mixed: { delay: 350, players: [{ codec: 'opus', clock: A, net }, { codec: 'pcm', rate: 44100, clock: B, net }, { codec: 'opus', rate: 44100, clock: C, net }] },
+  // Outdoors. One device directly over its mobile network, one through our relay (TCP: everything waits for the late one),
+  // one while the path changes, so that much comes twice. Clocks that correct themselves on the way.
+  mobile: { delay: +(q.get('delay') || 900), players: [
+    { codec: 'opus', clock: A, net: { base: 30, wide: 50, loss: 0.02, spike: 0.002, spikeMs: 420 } },
+    { codec: 'opus', clock: B, net: { base: 30, wide: 20, tcp: true, stallEvery: +(q.get('stall') || 4000), stallMs: [100, 300] } },
+    { codec: 'opus', clock: C, net: { base: 30, wide: 50, loss: 0.05, twice: 0.6 } },
+  ] },
+  tight: { delay: +(q.get('delay') || 60), players: [{ codec: 'opus', clock: A, net: { jitter: 2 } }, { codec: 'opus', clock: B, net: { jitter: 2 } }, { codec: 'pcm', clock: C, net: { jitter: 2 } }] },
+};
+const c = cases[name];
+for (const p of c.players) p.clock = fakeClock(p.clock);
+const r = await room({ ...c, signal: pulses, seconds, capPpm: 25 });
+const found = r.list.map(p => findPulses(p, r, { delay: c.delay }));
+const due = Math.floor(seconds * 1000 / 125);
+const each = r.list.map((p, i) => ({
+  codec: p.o.codec, rate: p.ctx.sampleRate, noise: +p.noise.toFixed(3), cardPpm: +p.cardPpm.toFixed(1),
+  heard: `${found[i].length}/${due}`, holes: p.holes.length, first: found[i][0] && { k: found[i][0].k, off: +found[i][0].off.toFixed(3) },
+  odd: found[i].filter(f => Math.abs(f.off) > 0.5).map(f => `${f.k}:${f.off.toFixed(2)}@${Math.round((f.at - p.localOf(0)) * p.ctx.sampleRate / 1000)}`).slice(0, 12),
+  steps: p.stamps.map((s, j) => [j, s[1] - s[0] * 1000]).filter(([j, v], n, all) => n > 5 && Math.abs(v - all[n - 1][1]) > 0.4 && p.ctx.sampleRate === 48000).map(([j, v]) => `${Math.round(p.stamps[j][0] * 48000)}:${(v - p.stamps[j - 1][1] + p.stamps[j - 1][0] * 1000).toFixed(2)}`).slice(0, 12),
+  glow: spread(found[i].map(f => { const l = p.levels.find(l => l.t > f.at - 20 && l.peak > 0.2); return l && l.t - f.at < 100 ? l.t - f.at : 100; })),
+  off: spread(found[i].map(f => f.off)), late: spread(found[i].slice(-40).map(f => f.off)),
+  stats: (({ t, ...s }) => s)(p.stats.at(-8)), needs: p.stats.filter((_, i) => i % 16 === 0).map(s => +s.needMs.toFixed(1)),
+}));
+const pairs = [];
+for (let a = 0; a < found.length; a++) for (let b = a + 1; b < found.length; b++) {
+  const at = new Map(found[a].map(f => [f.k, f.at]));
+  pairs.push({ pair: `${a}-${b}`, ...spread(found[b].filter(f => at.has(f.k)).map(f => f.at - at.get(f.k))) });
+}
+window.done = { ok: pairs[0].p95 < 1, name, delay: c.delay, each, pairs };
+</script>

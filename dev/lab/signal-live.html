@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Do the public meeting points work right now?</title>
+<script type="module">
+// Talks to the real public brokers, so it is run by hand and not part of the tests:
+//
+//   node dev/lab.mjs dev/lab/signal-live.html                            the relays in js/config.js
+//   node dev/lab.mjs "dev/lab/signal-live.html?relays=wss://…,wss://…"   others instead
+//
+// Per relay, one after the other: connect, subscribe, eight small messages, one of 6 kB, each waited for (all in ms).
+// Then two real peers meet through all of them at once, three times.
+import { RELAYS, newCode } from '../../js/config.js';
+import { MqttClient } from '../../js/net/mqtt.js';
+import { deriveRoom } from '../../js/net/crypto.js';
+import { openSignal } from '../../js/net/signal.js';
+
+const list = new URLSearchParams(location.search).get('relays')?.split(',') || RELAYS;
+const ms = t => Math.round(performance.now() - t);
+const wait = t => new Promise(r => setTimeout(r, t));
+
+let t = performance.now();
+const room = await deriveRoom(newCode());
+const deriveMs = ms(t);
+
+async function check(url) {
+  const out = { url };
+  const c = new MqttClient(url);
+  const got = new Map();
+  c.onmessage = (topic, bytes) => got.get(bytes.length)?.(bytes);
+  const echo = size => new Promise((resolve, reject) => {
+    const bytes = crypto.getRandomValues(new Uint8Array(size)), from = performance.now();
+    got.set(size, back => back.every((b, i) => b === bytes[i]) ? resolve(ms(from)) : reject(new Error('changed on the way')));
+    setTimeout(() => reject(new Error(`nothing came back (${size} bytes)`)), 8000);
+    c.publish(room.topic, bytes);
+  });
+  try {
+    t = performance.now();
+    await c.open(); out.connect = ms(t);
+    t = performance.now();
+    await c.subscribe(room.topic); out.subscribe = ms(t);
+    const small = [];
+    for (let i = 0; i < 8; i++) { small.push(await echo(200 + i)); await wait(150); }
+    out.small = small.sort((a, b) => a - b)[4];
+    out.smallWorst = small.at(-1);
+    out.big = await echo(6000);
+  } catch (e) { out.error = e.message; }
+  c.close();
+  return out;
+}
+
+const relays = [];
+for (const url of list) {
+  relays.push(await check(url));
+  console.log(JSON.stringify(relays.at(-1)));
+}
+
+async function meet() {
+  const code = newCode(), from = performance.now();
+  const host = openSignal({ room: code, role: 'host', id: 'h', relays: list });
+  const sat = openSignal({ room: code, role: 'sat', id: 's', relays: list });
+  const ups = [];
+  sat.onstate = s => { if (s.up > ups.length) ups.push(ms(from)); };
+  host.onmessage = m => host.send(m.from, { sdp: 'b'.repeat(3000), re: m.data.n });
+  let count = 0;
+  const answered = await Promise.race([
+    new Promise(r => { sat.onmessage = () => { if (!count++) r(ms(from)); }; sat.send('host', { sdp: 'a'.repeat(3000), n: 1 }); }),
+    wait(15_000).then(() => null),
+  ]);
+  await wait(3000);
+  host.close(); sat.close();
+  return { offerAndAnswer: answered, relaysUpAfter: ups, answersSeen: count };
+}
+const met = [await meet(), await meet(), await meet()];
+
+window.done = { ok: relays.every(r => !r.error) && met.every(m => m.answersSeen === 1), deriveMs, relays, met };
+</script>

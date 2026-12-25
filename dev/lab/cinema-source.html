@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Flash film</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+</style>
+<!-- What somebody watches in another tab: the flash-and-beep film in an ordinary video element. -->
+<video id="v" src="../out/cinema-film.mp4" preload="auto" playsinline></video>
+<script>
+const v = document.getElementById('v');
+window.start = async (at = 0) => { v.currentTime = at; await v.play(); };
+// What this page itself believes: which film moment is on the screen when.
+window.shown = [];
+const origin = performance.timeOrigin;
+(function watch() {
+  v.requestVideoFrameCallback((t, m) => {
+    window.shown.push([m.mediaTime, origin + m.expectedDisplayTime, origin + m.presentationTime]);
+    watch();
+  });
+})();
+</script>

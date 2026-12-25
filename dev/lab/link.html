@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lab: link, the direct way</title>
+<!-- node dev/lab.mjs dev/lab/link.html     The way through the relay: link-relay.html
+     Reloads, background tabs and bad networks need real tabs: dev/test/link.test.mjs with link-tab.html -->
+<script type="module">
+import { check, report, until, wait, spread, makeBus, host, sat, play } from './link-kit.js';
+import { now } from '../../js/time.js';
+
+report(async () => {
+  const out = {};
+  const bus = makeBus();
+
+  // 1. the satellite is there first
+  const a = sat(bus, 'a');
+  await wait(3300);
+  check('searching without a host', a.link.state === 'searching');
+  let h = host(bus);
+  const t0 = now();
+  await until('a open', () => a.link.state === 'open');
+  out.lateHostMs = Math.round(now() - t0);
+  check('satellite first, host 3.3 s later', a.states.join() === 'connecting,open', `${out.lateHostMs} ms after the host came`);
+  check('one join', h.log.join() === 'join a', h.log.join());
+
+  // 2. three satellites, 160 kbit/s Opus with repair = about 400 bytes
+  const t1 = now();
+  const b = sat(bus, 'b'), c = sat(bus, 'c');
+  await until('b, c open', () => b.link.state === 'open' && c.link.state === 'open');
+  out.joinMs = Math.round(now() - t1);
+  const pings = setInterval(() => [a, b, c].forEach(s => s.ping()), 100);
+  const played = await play(h, 6, 400);
+  clearInterval(pings);
+  out.opus3 = { ...played, delay: spread([a, b, c].flatMap(s => s.delays)), lost: [a, b, c].map(s => played.sent - s.seqs.size) };
+  out.clock = {
+    there: spread([a, b, c].flatMap(s => s.pongs.map(p => p[1] - p[0]))),
+    onHost: spread([a, b, c].flatMap(s => s.pongs.map(p => p[2] - p[1]))),
+    back: spread([a, b, c].flatMap(s => s.pongs.map(p => p[3] - p[2]))),
+  };
+  check('nothing lost on a good network', out.opus3.lost.every(n => n === 0) && played.refused === 0, JSON.stringify(out.opus3));
+  check('pings answered', out.clock.there.n > 150);
+  check('rtt on both sides', h.peers.get('a').rtt > 0 && a.link.rtt > 0, `${h.peers.get('a').rtt} / ${a.link.rtt}`);
+  check('path is direct on both sides', h.peers.get('a').path === 'direct' && a.link.path === 'direct', h.peers.get('a').path + ' / ' + a.link.path);
+
+  // 3. control both ways
+  a.link.send({ hello: 'ä €' });
+  await until('echo', () => a.control.length);
+  check('control both ways', a.control[0].echo.hello === 'ä €' && h.control[0].hello === 'ä €');
+
+  // 4. kick: gone at once, stays out, and a fresh attach is let in
+  h.log.length = 0;
+  h.peers.get('b').close();
+  await until('b closed', () => b.link.state === 'closed');
+  await wait(2500);
+  check('kick', b.link.why === 'kicked' && h.log.join() === 'leave b kicked' && !h.peers.has('b'), h.log.join());
+  const b2 = sat(bus, 'b');
+  await until('b back', () => b2.link.state === 'open');
+  check('let in again after a new attach', h.peers.has('b'));
+
+  // 5. the same device comes again while its old page is still connected: one place, no ghost
+  h.log.length = 0;
+  const c2 = sat(bus, 'c');
+  await until('c2 open', () => c2.link.state === 'open');
+  await until('c replaced', () => c.link.state === 'closed');
+  await wait(1500);
+  check('takes over its old place', c.link.why === 'replaced' && h.log.join() === 'leave c replaced,join c' && c2.link.state === 'open', h.log.join());
+
+  // 6. detach
+  h.log.length = 0;
+  c2.link.close();
+  await until('c left', () => !h.peers.has('c'));
+  check('detach', h.log.join() === 'leave c left' && c2.link.why === 'left', h.log.join());
+
+  // 7. the host closes and another one opens
+  const t2 = now();
+  h.close();
+  await until('a lost', () => a.link.state === 'lost');
+  out.hostGoneMs = Math.round(now() - t2);
+  await wait(2500);
+  const t3 = now();
+  h = host(bus);
+  await until('both back', () => a.link.state === 'open' && b2.link.state === 'open' && h.peers.size === 2);
+  out.hostBackMs = Math.round(now() - t3);
+  a.control.length = 0;
+  a.link.send({ again: 1 });
+  await until('echo from the new host', () => a.control.length);
+  check('host restart brings everybody back', a.control[0].echo.again === 1, `${out.hostBackMs} ms after it came`);
+
+  // 8. eight satellites with uncompressed sound
+  const more = ['d', 'e', 'f', 'g', 'i', 'j'].map(id => sat(bus, id));
+  await until('eight', () => h.peers.size === 8);
+  a.delays.length = b2.delays.length = 0;
+  a.seqs.clear(); b2.seqs.clear();
+  const pcm = await play(h, 5, 1920);
+  const all = [a, b2, ...more];
+  out.pcm8 = { ...pcm, delay: spread(all.flatMap(s => s.delays)), lost: all.map(s => pcm.sent - s.seqs.size) };
+  check('eight satellites with PCM', out.pcm8.lost.every(n => n === 0) && pcm.refused === 0, JSON.stringify(out.pcm8));
+
+  const quiet = bus.log.length;
+  await wait(2500);
+  check('no traffic over the signal once everybody is attached', bus.log.length === quiet);
+  for (const s of all) s.link.close();
+  await until('all left', () => h.peers.size === 0);
+  check('everybody left', true);
+
+  // 9. no way between the two, and no relay
+  bus.blocked = true;
+  const t4 = now();
+  const x = sat(bus, 'x');
+  await until('x blocked', () => x.link.state === 'blocked');
+  out.blockedAfterMs = Math.round(now() - t4);
+  bus.blocked = false; // the phone joined the same Wi-Fi
+  await until('x open', () => x.link.state === 'open');
+  check('blocked, and open once there is a way', x.states.join() === 'connecting,blocked,open', `${out.blockedAfterMs} ms, ${x.states.join()}`);
+  x.link.close();
+  h.close();
+  return out;
+});
+</script>

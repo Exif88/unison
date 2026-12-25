@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Screen probe</title>
+<style>html, body { margin: 0; background: #000; overflow: hidden; } canvas { width: 100vw; height: 56.25vw; display: block; }</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+// How long after its animation frame is a picture on the screen, when a worker draws it with WebGL? The page draws a
+// number per frame; cinema-screen.mjs captures this tab and reads when each number was due on the screen.
+const code = `
+  let gl, n = 0; const log = [];
+  onmessage = ({ data }) => {
+    if (data === 'log') { postMessage(log); return; }
+    gl = data.getContext('webgl2', { alpha: false, antialias: false });
+    requestAnimationFrame(tick);
+  };
+  function box(x, y, w, h, v) { gl.scissor(x, 1080 - y - h, w, h); gl.clearColor(v, v, v, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  function tick(ts) {
+    requestAnimationFrame(tick);
+    n = (n + 1) & 4095;
+    gl.enable(gl.SCISSOR_TEST);
+    box(0, 0, 1920, 1080, 0.2);
+    box(0, 0, 1920, 120, 0);
+    for (let b = 0; b < 12; b++) if (n >> b & 1) box(40 + b * 40, 40, 40, 40, 1);
+    log.push([n, performance.timeOrigin + ts, performance.timeOrigin + performance.now()]);
+  }`;
+const canvas = document.getElementById('c');
+if (location.search === '?page') { // the same on the page itself
+  const page = {};
+  new Function('scope', 'let onmessage, postMessage = m => scope.done(m);' + code + ';scope.take = onmessage;')(page);
+  page.take({ data: canvas });
+  window.log = () => new Promise(done => { page.done = done; page.take({ data: 'log' }); });
+} else {
+  const w = new Worker(URL.createObjectURL(new Blob([code])));
+  const o = canvas.transferControlToOffscreen();
+  w.postMessage(o, [o]);
+  window.log = () => new Promise(done => { w.onmessage = e => done(e.data); w.postMessage('log'); });
+}
+window.ready = true;
+</script>

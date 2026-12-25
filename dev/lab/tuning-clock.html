@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>How steady are the ways to turn a context frame into local time?</title>
+<script type="module">
+// The tuning places recorded samples in time by when the audio thread's messages arrive. This page measures how much
+// that wanders, on a quiet page and (?load) on one that is busy half of the time during the second half of the run.
+import { now } from '../../js/time.js';
+const load = new URLSearchParams(location.search).has('load');
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await ctx.audioWorklet.addModule('../../js/sync/tuning-worklet.js');
+const osc = new OscillatorNode(ctx, { frequency: 310 });
+const out = ctx.createMediaStreamDestination();
+osc.connect(out); osc.start();
+const node = new AudioWorkletNode(ctx, 'unison-mic', { channelCount: 1, channelCountMode: 'explicit' });
+ctx.createMediaStreamSource(out.stream).connect(node).connect(ctx.destination);
+const A = [], B = [], times = [];
+node.port.onmessage = ({ data }) => {
+  const at = now(), s = ctx.getOutputTimestamp();
+  times.push(at);
+  A.push(at - data.frame / 48);
+  B.push(s.performanceTime + at - performance.now() - s.contextTime * 1000);
+  node.port.postMessage(data.samples, [data.samples.buffer]);
+};
+const start = now();
+if (load) requestAnimationFrame(function busy() {
+  const t = now();
+  if (t - start > 6000) while (now() - t < 9);
+  requestAnimationFrame(busy);
+});
+await new Promise(r => setTimeout(r, 12000));
+const pick = (a, q) => [...a].sort((x, y) => x - y)[Math.floor(a.length * q)];
+const wander = (a, q) => {
+  const v = [];
+  for (let t = times[0] + 1000; t < times.at(-1) - 1000; t += 250) v.push(pick(a.filter((_, i) => Math.abs(times[i] - t) < 1000), q));
+  return +(Math.max(...v) - Math.min(...v)).toFixed(3);
+};
+const arrival = Object.fromEntries([0.05, 0.1, 0.25, 0.5].map(q => [q, wander(A, q)]));
+window.done = { ok: arrival[0.25] < 0.3, blocks: A.length, wanderMs: { arrival, outputTimestamp: wander(B, 0.5) } };
+</script>

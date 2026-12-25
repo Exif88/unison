@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tuning through the real Player: does it find a delay that was put behind a player?</title>
+<script type="module">
+import { now } from '../../js/time.js';
+import { Clock } from '../../js/sync/clock.js';
+import { Player } from '../../js/audio/player.js';
+import { tune, trimsFrom } from '../../js/sync/tuning.js';
+
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await ctx.resume();
+const room = ctx.createMediaStreamDestination();
+const hiss = ctx.createBuffer(1, 48000, 48000);
+hiss.copyToChannel(Float32Array.from({ length: 48000 }, () => (Math.random() - 0.5) * 0.002), 0);
+const bed = new AudioBufferSourceNode(ctx, { buffer: hiss, loop: true });
+bed.connect(room); bed.start();
+
+// What the browser would not tell: the speaker behind each player is this late.
+const late = [0, 183.25, 41.5];
+const trims = [0, -60, 25];
+const players = [];
+for (const ms of late) {
+  const mix = new GainNode(ctx);
+  const player = new Player({ ctx, clock: Clock.identity(), mixNode: { input: mix, output: mix } });
+  await player.init();
+  player.trim = trims[players.length]; // chirps must ignore it
+  mix.connect(new DelayNode(ctx, { maxDelayTime: 1, delayTime: ms / 1000 })).connect(room);
+  players.push(player);
+}
+await new Promise(r => setTimeout(r, 1500));
+
+const results = await tune({
+  ctx, now, micStream: room.stream,
+  devices: players.map((p, i) => ({ id: 'p' + i, name: 'p' + i, play: (samples, at) => p.playAt(samples, at) })),
+});
+const errors = late.map((ms, i) => +(results['p' + i].offsetMs - results.p0.offsetMs - ms).toFixed(3));
+window.done = { ok: errors.every(e => Math.abs(e) < 0.5), errors, trims: trimsFrom(results), results };
+</script>

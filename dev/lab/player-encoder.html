@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The real encoder feeding two players: does Opus land where PCM does?</title>
+<script type="module">
+// Pulses run through js/audio/encoder.js once and leave it in both formats. One player gets the Opus, one the PCM, each in
+// its own context. Whatever either side gets wrong about look-ahead or priming shows as a constant gap between them.
+import { Encoder } from '../../js/audio/encoder.js';
+import { fakeClock, findPulses, pulses, seat, settle, spread, wait } from './player-rig.js';
+const delay = 300;
+const list = [await seat({ codec: 'opus', clock: fakeClock() }, delay), await seat({ codec: 'pcm', clock: fakeClock() }, delay)];
+const ctx = new AudioContext({ sampleRate: 48000 });
+const enc = new Encoder({ ctx });
+await enc.init();
+enc.want({ opus: true, pcm: true });
+enc.onpacket = ({ opus, pcm }) => { if (opus) list[0].player.push(opus); if (pcm) list[1].player.push(pcm); };
+const sound = new AudioBuffer({ numberOfChannels: 2, length: 48000, sampleRate: 48000 });
+for (const c of [0, 1]) for (let i = 0; i < 48000; i++) sound.getChannelData(c)[i] = pulses(i);
+const source = new AudioBufferSourceNode(ctx, { buffer: sound, loop: true });
+await wait(1500);
+enc.setInput(source);
+source.start();
+await wait(20000);
+enc.close();
+await wait(700);
+settle(list);
+// Without a common t0 a pulse is known by its place in the row: 125 ms apart, so the nearest one is the same one.
+const [a, b] = list.map(p => findPulses(p, { t0: 0, slotMs: 10 }, { delay: 0 }).map(f => f.at));
+const gap = a.map(t => t - b.reduce((best, u) => Math.abs(u - t) < Math.abs(best - t) ? u : best, Infinity));
+const s = spread(gap);
+window.done = { ok: a.length > 150 && Math.abs(s.median) < 0.2, heard: [a.length, b.length], opusLaterThanPcm: s, lead: enc.stats.opusLeadMs, ends: list.map(p => (({ needMs, lost, late }) => ({ needMs, lost, late }))(p.stats.at(-4))) };
+</script>

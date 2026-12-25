@@ -1,0 +1,98 @@
+/* The room from above (js/ui/room-map.js). It fills whatever box it is put into. The floor has no colour of its own:
+   all light on it comes from the devices. */
+.room {
+  position: relative; width: 100%; height: 100%; min-height: 280px;
+  overflow: hidden; isolation: isolate; contain: strict;
+  border: 1px solid var(--line); border-radius: var(--r-l);
+  user-select: none; -webkit-user-select: none;
+}
+.room-light, .room-plan, .room-devices { position: absolute; inset: 0; width: 100%; height: 100%; }
+.room-light, .room-plan { pointer-events: none; }
+.room-plan text {
+  font-size: var(--s-label); fill: var(--text-2); text-anchor: middle;
+  stroke: var(--bg); stroke-width: 3; paint-order: stroke; /* readable where a device lights the floor behind it */
+}
+
+/* Floor plan. The gaps between the boards are as dark as the page, so the floor shows only where a device lights it. */
+#room-boards path { stroke: var(--bg); stroke-width: 1.5; fill: none; }
+.room-zone { fill: var(--device); opacity: 0; transition: opacity .3s; }
+.room-zone.also { opacity: .06; }
+.room-zone.on { opacity: .16; }
+.room-lines { stroke: var(--line); fill: none; opacity: 0; transition: opacity .3s, stroke .3s; }
+[data-layout=surround] .room-lines { opacity: 1; }
+[data-placing] .room-lines { stroke: var(--line-strong); }
+
+.room-screen path { stroke: var(--line-strong); stroke-width: 4; stroke-linecap: round; transition: stroke .3s; }
+.room-screen text { opacity: 0; transition: opacity .3s; }
+[data-layout=surround] .room-screen path { stroke: var(--text-2); }
+[data-layout=surround] .room-screen text { opacity: 1; }
+
+.room-seat { opacity: 0; transition: opacity .3s; }
+.room-seat.on { opacity: 1; }
+.room-seat circle { fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+
+.room-you path { fill: var(--line-strong); }
+.room-you circle { fill: var(--text-2); stroke: var(--bg); stroke-width: 2; }
+
+/* Devices. The button is the disc; everything inside follows it. */
+.room-device {
+  position: absolute; left: 0; top: 0; width: var(--disc); height: var(--disc);
+  padding: 0; border: 0; border-radius: 50%; background: none; color: var(--on-device);
+  cursor: grab; touch-action: none; -webkit-touch-callout: none; will-change: transform;
+  animation: room-appear .3s;
+}
+.room-device::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; } /* a finger is not a mouse */
+.room-device:focus-visible { outline: none; }
+.room-device[data-held] { cursor: grabbing; z-index: 3; }
+.room-device[data-selected], .room-device:hover, .room-device:focus-visible { z-index: 2; }
+
+.room-disc, .room-ghost { position: absolute; inset: 0; border-radius: 50%; }
+.room-disc {
+  display: grid; place-items: center; background: var(--device);
+  transition: transform .25s var(--ease), background .3s, color .3s, box-shadow .2s;
+  animation: room-arrive .5s var(--ease);
+}
+.room-disc svg { width: 54%; height: 54%; }
+.room-ghost { border: 2px solid var(--device); opacity: 0; }
+
+.room-device:hover .room-disc { transform: scale(1.05); }
+.room-device[data-held] .room-disc { transform: scale(1.14); }
+.room-device[data-selected] .room-disc { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
+.room-device:focus-visible .room-disc { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
+
+/* Not here, or not allowed to sound yet: only an outline */
+.room-device[data-state=away] .room-disc, .room-device[data-state=waiting] .room-disc {
+  background: var(--bg); color: var(--device); box-shadow: inset 0 0 0 2px var(--device);
+}
+.room-device[data-state=away] .room-disc { opacity: .55; }
+.room-device[data-state=away][data-selected] .room-disc, .room-device[data-state=waiting][data-selected] .room-disc,
+.room-device[data-state=away]:focus-visible .room-disc, .room-device[data-state=waiting]:focus-visible .room-disc {
+  box-shadow: inset 0 0 0 2px var(--device), 0 0 0 3px var(--bg), 0 0 0 5px var(--text); opacity: 1;
+}
+.room-device[data-muted] .room-disc { opacity: .5; }
+
+.room-tag {
+  position: absolute; left: 0; top: 0; display: grid; width: max-content; max-width: 148px;
+  font-size: var(--s-label); line-height: 18px; text-align: center; color: var(--text);
+  text-shadow: 0 0 5px var(--bg), 0 0 2px var(--bg);
+  transition: opacity .2s;
+}
+.room-tag[data-side=right] { text-align: left; }
+.room-tag[data-side=left] { text-align: right; }
+.room-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.room-what { opacity: .85; }
+.room-what:empty { display: none; }
+[data-state=away] .room-name { color: var(--text-2); }
+.room-device[data-crowded] .room-tag { opacity: 0; }
+.room-device[data-crowded]:is([data-held], [data-selected], :hover, :focus-visible) .room-tag { opacity: 1; }
+
+.room-device[data-gone] { opacity: 0; pointer-events: none; transition: opacity .25s; }
+@keyframes room-appear { from { opacity: 0; } }
+@keyframes room-arrive { from { scale: .4; } }
+
+@media (prefers-reduced-motion: reduce) {
+  /* Without movement, being out of step is a broken outline. */
+  .room-device:is([data-state=syncing], [data-state=joining], [data-state=late]) .room-ghost {
+    inset: -5px; border-style: dashed; opacity: 1;
+  }
+}

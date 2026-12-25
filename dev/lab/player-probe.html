@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Makes the ten Opus packets that player.js tests a decoder with</title>
+<script type="module">
+// The beep lies in the middle of packet five. Its place is taken from what the decoder puts out without any description,
+// which in Chrome is libopus untouched. Paste the result into PROBE in js/audio/player.js.
+import { centre } from '../../js/audio/player.js';
+const RATE = 48000, FRAME = 480, N = 10;
+const packets = [];
+const enc = new AudioEncoder({
+  output: c => { const b = new Uint8Array(c.byteLength); c.copyTo(b); packets.push(b); },
+  error: e => { window.done = { ok: false, error: String(e) }; },
+});
+enc.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 2, bitrate: 96000, opus: { frameDuration: 10000 } });
+const wave = new Float32Array(N * FRAME);
+for (let i = 0; i < wave.length; i++) { const t = i - 2160; wave[i] = 0.5 * Math.exp(-((t / 30) ** 2)) * Math.cos(2 * Math.PI * 2500 * t / RATE); }
+for (let k = 0; k < N; k++) {
+  const data = new Float32Array(2 * FRAME);
+  data.set(wave.subarray(k * FRAME, (k + 1) * FRAME));
+  data.set(wave.subarray(k * FRAME, (k + 1) * FRAME), FRAME);
+  enc.encode(new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 2, timestamp: k * 10000, data }));
+}
+await enc.flush();
+const out = new Float32Array(N * FRAME * 2), stamps = [];
+const dec = new AudioDecoder({
+  output: a => {
+    const p = new Float32Array(a.numberOfFrames);
+    a.copyTo(p, { planeIndex: 0, format: 'f32-planar' });
+    stamps.push([a.timestamp, a.numberOfFrames, a.format]);
+    out.set(p, Math.round(a.timestamp * RATE / 1e6));
+  },
+  error: e => { window.done = { ok: false, error: String(e) }; },
+});
+dec.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 2 });
+packets.slice(0, N).forEach((data, i) => dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: i * 10000, duration: 10000, data })));
+await dec.flush();
+window.done = { ok: true, count: packets.length, sizes: packets.map(p => p.length), stamps, in: 2160, at: centre(out),
+  packets: packets.slice(0, N).map(p => btoa(String.fromCharCode(...p))).join(' ') };
+</script>

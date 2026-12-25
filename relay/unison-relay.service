@@ -1,0 +1,34 @@
+[Unit]
+Description=Unison relay and site
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+# -I: only what is in the file and Python itself, nothing from the environment or the current folder.
+ExecStart=/usr/bin/python3 -I /srv/unison/relay/relay.py --port 8787 --site /srv/unison
+Restart=always
+RestartSec=2
+
+# It reads its folder and listens on one local port. Nothing else.
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LimitNOFILE=4096
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

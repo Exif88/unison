@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lab: link, through the relay and back</title>
+<!-- node dev/lab.mjs dev/lab/link-relay.html     With a stand-in for js/net/pipe.js -->
+<script type="module">
+import { check, report, until, wait, spread, makeBus, makePipes, host, sat, startPlaying, stopPlaying } from './link-kit.js';
+import { now } from '../../js/time.js';
+
+// A direct way that is dead without anybody saying so: nothing that is sent on it arrives.
+let isDead = false;
+const send = RTCDataChannel.prototype.send;
+RTCDataChannel.prototype.send = function (data) { if (!isDead) send.call(this, data); };
+
+// Numbered control messages in both directions, all the time: every one has to arrive once and in order.
+function chat(h, s) {
+  let i = 0;
+  const seen = { host: [], sat: [] };
+  h.peers.get(s.id).oncontrol = o => seen.host.push(o.i);
+  s.link.oncontrol = o => seen.sat.push(o.i);
+  const timer = setInterval(() => { i++; h.peers.get(s.id)?.send({ i }); s.link.send({ i }); }, 50);
+  return async () => {
+    clearInterval(timer);
+    await wait(1500);
+    const whole = Array.from({ length: i }, (_, k) => k + 1).join();
+    return { sent: i, ok: seen.host.join() === whole && seen.sat.join() === whole, host: seen.host.length, sat: seen.sat.length };
+  };
+}
+const longestGap = (arrivals, from) => arrivals.reduce((g, t, i) => t > from && i ? Math.max(g, t - arrivals[i - 1]) : g, 0);
+
+report(async () => {
+  const out = {};
+  const bus = makeBus(), pipes = makePipes();
+  const more = { relay: 'wss://lab', openPipe: o => pipes.openPipe(o) };
+  const h = host(bus, more);
+
+  // 1. no direct way from the start
+  bus.blocked = true;
+  const t0 = now();
+  const a = sat(bus, 'a', more), b = sat(bus, 'b', more);
+  await until('a and b open', () => a.link.state === 'open' && b.link.state === 'open');
+  out.relayAfterMs = Math.round(now() - t0);
+  check('goes on through the relay', a.link.path === 'relay' && h.peers.get('a').path === 'relay' && h.log.sort().join() === 'join a,join b',
+    `${out.relayAfterMs} ms, ${a.states.join()}`);
+  const endChat = chat(h, a);
+  const run = startPlaying(h, 400);
+  const pings = setInterval(() => a.ping(), 200);
+  await wait(3000);
+  check('one upload for both', pipes.uploads === run.sent && run.refused === 0, `${pipes.uploads} uploads for ${run.sent} packets`);
+  out.relayDelay = spread(a.delays);
+  check('clock and rtt through the relay', a.pongs.length > 10 && a.link.rtt > 60 && h.peers.get('a').rtt > 60, Math.round(a.link.rtt) + ' ms');
+  check('still not blocked', !a.states.includes('blocked'), a.states.join());
+
+  // 2. a direct way appears: found in the background, taken without a gap
+  bus.blocked = false;
+  const t1 = now();
+  await until('a direct', () => a.link.path === 'direct', 30_000);
+  out.directFoundMs = Math.round(now() - t1);
+  await until('b direct', () => b.link.path === 'direct', 30_000);
+  await wait(500);
+  out.gapToDirectMs = Math.round(longestGap(a.arrivals, t1));
+  check('moves over to the direct way', h.peers.get('a').path === 'direct' && out.gapToDirectMs < 80,
+    `found after ${out.directFoundMs} ms, longest gap ${out.gapToDirectMs} ms`);
+  const before = pipes.uploads;
+  await wait(300);
+  check('the relay is no longer used', pipes.uploads === before);
+
+  // 3. the direct way dies silently, and comes back by itself
+  const t2 = now();
+  isDead = true;
+  await until('a on the relay', () => a.link.path === 'relay');
+  out.failoverMs = Math.round(now() - t2);
+  await until('sound again', () => a.arrivals.at(-1) > t2 + 500);
+  out.gapFailoverMs = Math.round(longestGap(a.arrivals, t2));
+  await wait(1000);
+  isDead = false;
+  const t3 = now();
+  await until('a direct again', () => a.link.path === 'direct' && b.link.path === 'direct');
+  await wait(500);
+  check('over to the relay and back', out.failoverMs < 3000 && h.log.length === 2 && a.states.join() === 'connecting,open',
+    `sound missing for ${out.gapFailoverMs} ms, back after ${Math.round(now() - t3)} ms, ${a.states.join()} / ${h.log.join()}`);
+  clearInterval(pings);
+  await stopPlaying();
+  out.packets = { sent: run.sent, missing: run.sent - a.seqs.size };
+  out.chat = await endChat();
+  check('every control message once and in order', out.chat.ok, JSON.stringify(out.chat));
+
+  // 4. the relay fails as well: said so, and healed
+  bus.blocked = true;
+  isDead = pipes.isDown = true;
+  await until('a lost', () => a.link.state === 'lost');
+  await until('the host noticed', () => !h.peers.has('a'));
+  isDead = pipes.isDown = false;
+  await until('a is back', () => a.link.state === 'open' && h.peers.has('a'));
+  a.control.length = 0;
+  a.link.oncontrol = o => a.control.push(o);
+  a.link.send({ again: 1 });
+  await until('echo', () => a.control.length);
+  check('back after everything was gone', a.control[0].echo.again === 1, a.states.join());
+
+  // 5. kicked through the relay
+  isDead = true;
+  await until('a on the relay', () => a.link.path === 'relay');
+  h.peers.get('a').close();
+  await until('a closed', () => a.link.state === 'closed');
+  check('kick through the relay', a.link.why === 'kicked');
+  const calls = bus.log.length;
+  b.link.close();
+  await until('b left', () => !h.peers.has('b'));
+  await wait(1500);
+  check('detach through the relay, and then silence', bus.log.slice(calls).map(m => m.t).join() === 'bye', bus.log.slice(calls).map(m => m.t).join());
+  h.close();
+  return out;
+});
+</script>

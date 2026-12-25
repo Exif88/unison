@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The clock over a real data channel</title>
+<script type="module">
+// Two connections in one page, so the true offset is exactly zero. The second half keeps the page busy: 30 ms of work
+// every 80 ms, which holds pings and pongs back as a rendering phone does.
+import { Clock, answerPing } from '../../js/sync/clock.js';
+import { now } from '../../js/time.js';
+
+const host = new RTCPeerConnection(), sat = new RTCPeerConnection();
+host.onicecandidate = e => e.candidate && sat.addIceCandidate(e.candidate);
+sat.onicecandidate = e => e.candidate && host.addIceCandidate(e.candidate);
+const channel = sat.createDataChannel('clock', { ordered: false, maxRetransmits: 0 });
+channel.binaryType = 'arraybuffer';
+host.ondatachannel = ({ channel: c }) => {
+  c.binaryType = 'arraybuffer';
+  c.onmessage = e => { const t = now(); c.send(answerPing(e.data, t)); };
+};
+await sat.setLocalDescription(await sat.createOffer());
+await host.setRemoteDescription(sat.localDescription);
+await host.setLocalDescription(await host.createAnswer());
+await sat.setRemoteDescription(host.localDescription);
+await new Promise(r => { channel.onopen = r; });
+
+const clock = new Clock({ send: buf => channel.send(buf) });
+let steps = 0, handling = 0, pongs = 0;
+clock.onstep = () => steps++;
+channel.onmessage = e => {
+  const t = now();
+  clock.handle(e.data, t);
+  handling += now() - t;
+  pongs++;
+};
+const begin = now();
+clock.start();
+let ready = null;
+const worst = { calm: 0, busy: 0 };
+const until = async (end, key) => {
+  while (now() - begin < end) {
+    await new Promise(r => setTimeout(r, 50));
+    if (clock.ready) ready ??= now() - begin;
+    const t = now();
+    if (ready !== null) worst[key] = Math.max(worst[key], Math.abs(clock.toHost(t) - t));
+  }
+};
+await until(6000, 'calm');
+const calm = clock.stats;
+const work = setInterval(() => { const t = now(); while (now() - t < 30); }, 80);
+await until(16000, 'busy');
+clearInterval(work);
+clock.stop();
+window.done = {
+  ok: ready < 1500 && worst.calm < 0.5 && worst.busy < 1 && steps === 0,
+  ready, worst, steps, pongs, handleMs: handling / pongs, calm, busy: clock.stats,
+};
+</script>

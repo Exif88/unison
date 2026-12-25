@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The whole tuning run in a real browser, with a synthetic room instead of a microphone</title>
+<script type="module">
+// Real context, real worklet, real time. Six "devices" play into a MediaStreamDestination through a small-speaker filter
+// and a room; its stream is the microphone. Then everything that can go wrong around the microphone.
+import { now } from '../../js/time.js';
+import { tune, trimsFrom } from '../../js/sync/tuning.js';
+import { NOISES, SIM, LEAD, makeRoom, random, rms } from '../test/tuning-room.mjs';
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const fails = [];
+const check = (ok, what) => { if (!ok) fails.push(what); };
+
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await wait(700);
+
+// When does a context time happen? Measured once, for all devices alike, like one shared and perfect player.
+const marks = [];
+for (let i = 0; i < 60; i++) {
+  const s = ctx.getOutputTimestamp();
+  marks.push(s.performanceTime + now() - performance.now() - s.contextTime * 1000);
+  await wait(10);
+}
+const zero = marks.sort((a, b) => a - b)[30];
+
+const rnd = random(7);
+const buffer = data => { const b = ctx.createBuffer(1, data.length, SIM); b.copyToChannel(Float32Array.from(data), 0); return b; };
+
+function room({ noise, noiseRms }) {
+  const out = ctx.createMediaStreamDestination();
+  const bed = NOISES[noise](rnd, 6 * SIM);
+  const g = noiseRms / rms(bed);
+  const src = new AudioBufferSourceNode(ctx, { buffer: buffer(bed.map(v => v * g + rnd.gauss() * 1e-4)), loop: true });
+  src.connect(out); src.start();
+  return { out, close: () => src.stop() };
+}
+
+function device(id, lateMs, { gain, loud, low = 11000 }, out) {
+  const high = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 600 });
+  const roof = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: low });
+  const walls = new ConvolverNode(ctx, { disableNormalization: true, buffer: buffer(makeRoom(rnd, { rt60: 0.45, loud })) });
+  high.connect(roof).connect(walls).connect(new GainNode(ctx, { gain })).connect(out);
+  return {
+    id, name: id, lateMs,
+    play(samples, at) {
+      const s = new AudioBufferSourceNode(ctx, { buffer: buffer(samples) });
+      s.connect(high);
+      s.start((at + lateMs - zero - LEAD / 48) / 1000);
+    },
+  };
+}
+
+// ---- 1: six devices, somebody talking
+const place = room({ noise: 'speech', noiseRms: 0.03 });
+const late = [0, 12.34, 187.6, -31.05, 240.25, 3.3];
+const devices = late.map((ms, i) => device('d' + i, ms, { gain: [0.6, 0.3, 0.8, 0.2, 0.4, 0.25][i], loud: i % 2 ? 1.6 : 0, low: i === 3 ? 7000 : 12000 }, place.out));
+const steps = [];
+const t0 = now();
+const results = await tune({ ctx, micStream: place.out.stream, devices, now, onprogress: p => steps.push({ ...p, at: Math.round(now() - t0) }) });
+const seconds = (now() - t0) / 1000;
+const raw = late.map((ms, i) => results['d' + i].heard ? results['d' + i].offsetMs - ms : NaN);
+const mid = [...raw].sort((a, b) => a - b)[3];
+const errors = raw.map(e => +(e - mid).toFixed(3));
+check(errors.every(e => Math.abs(e) < 0.5), 'errors ' + errors);
+check(seconds < 15, 'took ' + seconds);
+check(steps[0].step === 'listening' && steps.filter(s => s.step === 'playing').length === 12, 'progress ' + JSON.stringify(steps));
+check(place.out.stream.getAudioTracks()[0].readyState === 'live', 'a stream that was handed in must stay open');
+const trims = trimsFrom(results);
+const lined = late.map((ms, i) => ms + trims['d' + i]);
+const apart = Math.max(...lined) - Math.min(...lined);
+check(apart < 0.5, 'after the trims still apart: ' + apart);
+console.log('six devices: errors', JSON.stringify(errors), 'took', seconds.toFixed(1), 's, apart afterwards', apart.toFixed(3), 'ms, microphone', mid.toFixed(1), 'ms');
+
+// ---- 2: the microphone itself. From here on getUserMedia is a stand-in.
+const code = p => p.then(() => 'resolved', e => e.code && typeof e.code === 'string' ? e.code : e.name);
+const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+const pretend = fn => { navigator.mediaDevices.getUserMedia = fn; };
+
+// Chrome's own fake device (the lab's flags): does it take the constraints, and is it released on cancel?
+let taken = null;
+pretend(async c => (taken = await real(c)));
+let abort = new AbortController();
+let run = code(tune({ ctx, devices, now, signal: abort.signal }));
+await wait(1500);
+const settings = taken?.getAudioTracks()[0].getSettings() || {};
+const cancelledAt = now();
+abort.abort();
+check(await run === 'AbortError', 'cancel: ' + await run);
+check(now() - cancelledAt < 50, 'cancel was slow');
+check(taken?.getAudioTracks()[0].readyState === 'ended', 'the microphone was not released');
+check(settings.echoCancellation === false && settings.noiseSuppression === false && settings.autoGainControl === false, 'settings ' + JSON.stringify(settings));
+
+// Cancelled while the browser still asks for permission.
+abort = new AbortController();
+pretend(async () => { await wait(300); return (taken = room({ noise: 'pink', noiseRms: 0.001 }).out.stream); });
+run = code(tune({ ctx, devices, now, signal: abort.signal }));
+abort.abort();
+check(await run === 'AbortError', 'cancel while asking: ' + await run);
+check(taken.getAudioTracks()[0].readyState === 'ended', 'the late microphone was not released');
+
+pretend(async () => { throw new DOMException('no', 'NotAllowedError'); });
+check(await code(tune({ ctx, devices, now })) === 'mic-denied', 'denied');
+pretend(async () => { throw new DOMException('no', 'NotFoundError'); });
+check(await code(tune({ ctx, devices, now })) === 'mic-missing', 'missing');
+// Switched off with a key on the keyboard: a stream of zeros.
+pretend(async () => ctx.createMediaStreamDestination().stream);
+check(await code(tune({ ctx, devices, now })) === 'mic-missing', 'silent microphone');
+
+// The default microphone belongs to a Bluetooth speaker: the built-in one is taken instead.
+let dropped = false, asked = null;
+const list = navigator.mediaDevices.enumerateDevices;
+navigator.mediaDevices.enumerateDevices = async () => [['default', 'Default - JBL (Bluetooth)'], ['1', 'JBL (Bluetooth)'], ['2', 'Meeting (Virtual)'], ['3', 'Notebook Microphone (Built-in)']]
+  .map(([deviceId, label]) => ({ kind: 'audioinput', deviceId, label }));
+abort = new AbortController();
+pretend(async c => {
+  if (c.audio.deviceId) { asked = c.audio.deviceId.exact; return room({ noise: 'pink', noiseRms: 0.001 }).out.stream; }
+  const track = { label: 'Default - JBL (Bluetooth)', stop() { dropped = true; } };
+  return { getAudioTracks: () => [track], getTracks: () => [track] };
+});
+run = code(tune({ ctx, devices, now, signal: abort.signal }));
+await wait(500);
+abort.abort();
+check(await run === 'AbortError' && dropped && asked === '3', `Bluetooth microphone: ${await run} ${dropped} ${asked}`);
+navigator.mediaDevices.enumerateDevices = list;
+
+// ---- 3: one device is out of reach, a second run on the same context
+const second = room({ noise: 'pink', noiseRms: 0.002 });
+const two = [device('near', 0, { gain: 0.5, loud: 0 }, second.out), { id: 'gone', name: 'gone', play() { throw new Error('not connected'); } }, device('far', 80, { gain: 0.3, loud: 1.5 }, second.out)];
+const r2 = await tune({ ctx, micStream: second.out.stream, devices: two, now });
+check(r2.near.heard && r2.far.heard && !r2.gone.heard && r2.gone.offsetMs === null, 'second run ' + JSON.stringify(r2));
+check(Math.abs(r2.far.offsetMs - r2.near.offsetMs - 80) < 0.5, 'second run apart ' + (r2.far.offsetMs - r2.near.offsetMs));
+
+window.done = { ok: !fails.length, fails, errors, seconds, apart, confidence: late.map((_, i) => +results['d' + i].confidence.toFixed(2)), settings };
+</script>

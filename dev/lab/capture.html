@@ -1,0 +1,304 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Capture: known clicks through the whole path</title>
+<script type="module">
+// Clicks whose true time is known go through worklet, encoder and packet, are taken apart again, and every one is
+// compared with the time it was really made. ?seconds=30 sets how long.
+import { now } from '../../js/time.js';
+import { Encoder } from '../../js/audio/encoder.js';
+import { createSource, makeBeat, BEAT } from '../../js/audio/source.js';
+import { decodePacket, CODEC_OPUS, CODEC_PCM, FLAG_START } from '../../js/net/packet.js';
+
+const seconds = +(new URLSearchParams(location.search).get('seconds') || 20);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const round = (x, d = 3) => +x.toFixed(d);
+const result = {};
+const checks = {};
+
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+let t = performance.now();
+result.canOpus = await Encoder.canOpus();
+result.canOpusMs = round(performance.now() - t, 1);
+const enc = new Encoder({ ctx });
+t = performance.now();
+await enc.init();
+result.initMs = round(performance.now() - t, 1);
+result.opusLeadMs = enc.stats.opusLeadMs;
+await wait(800);
+
+// ---- clicks ----
+const packets = [];
+enc.onpacket = p => packets.push({ ...p, ready: now() });
+let levels = 0;
+enc.onlevel = () => levels++;
+const clicks = [];
+const length = (seconds - 1) * 48000;
+const buffer = new AudioBuffer({ length, numberOfChannels: 1, sampleRate: 48000 });
+const data = buffer.getChannelData(0);
+for (let i = 9000; i < length - 2000; i += 11987) { // walks through every position inside a frame
+  clicks.push(i);
+  for (let k = 0; k < 60; k++) data[i + k] = 0.8 * Math.exp(-k / 9) * Math.cos(k * .7);
+}
+const node = new AudioBufferSourceNode(ctx, { buffer });
+enc.want({ opus: true, pcm: true });
+enc.setInput(node);
+const startAt = Math.ceil(ctx.currentTime * 48000 / 128 + 40) * 128 / 48000;
+node.start(startAt);
+
+// The independent truth: when the browser says a sample leaves the output, minus how long it says that takes.
+const truths = [];
+for (let s = 0; s < seconds; s++) {
+  await wait(1000);
+  const o = ctx.getOutputTimestamp();
+  truths.push(performance.timeOrigin + o.performanceTime - o.contextTime * 1000 - (ctx.outputLatency + ctx.baseLatency) * 1000);
+}
+enc.setInput(null);
+await wait(200);
+const truth = [...truths].sort((a, b) => a - b)[truths.length >> 1];
+const made = i => truth + (startAt + i / 48000) * 1000;
+
+async function unpack(codec) {
+  const list = packets.map(p => decodePacket(codec === CODEC_OPUS ? p.opus : p.pcm));
+  const out = new Float32Array(list.length * 480);
+  if (codec === CODEC_PCM) {
+    list.forEach((p, i) => { const s = new Int16Array(p.data.buffer); for (let k = 0; k < 480; k++) out[i * 480 + k] = s[k * 2] / 32768; });
+  } else {
+    let at = 0;
+    const dec = new AudioDecoder({ error: e => console.log(e.message), output: d => {
+      const f = new Float32Array(d.numberOfFrames);
+      d.copyTo(f, { planeIndex: 0, format: 'f32-planar' });
+      out.set(f.subarray(0, Math.max(0, out.length - at)), at); at += f.length; d.close();
+    } });
+    dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 });
+    list.forEach((p, i) => dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: i * 10000, data: p.data })));
+    await dec.flush();
+    result.opusDecodedFrames = at / 480;
+  }
+  return { list, out };
+}
+
+// Where the click sits in the decoded sound, to a fraction of a sample: the same shape, slid along.
+function find(out, around) {
+  let best = -1e9, where = 0;
+  const score = s => { let m = 0; for (let k = 0; k < 60; k++) m += (out[s + k] || 0) * Math.exp(-k / 9) * Math.cos(k * .7); return m; };
+  for (let s = Math.max(0, around - 1500); s < around + 1500; s++) { const m = score(s); if (m > best) { best = m; where = s; } }
+  return where;
+}
+
+for (const [name, codec] of [['pcm', CODEC_PCM], ['opus', CODEC_OPUS]]) {
+  const { list, out } = await unpack(codec);
+  const errors = clicks.map(i => {
+    const guess = Math.round((made(i) - list[0].pts) * 48);
+    const s = find(out, guess);
+    return list[Math.floor(s / 480)].pts + (s % 480) / 48 - made(i);
+  });
+  const sorted = [...errors].sort((a, b) => a - b), mid = sorted[sorted.length >> 1];
+  result[name] = {
+    clicks: errors.length, errorMs: round(mid), spreadMs: round(sorted.at(-1) - sorted[0]),
+    firstMs: round(errors[0]), lastMs: round(errors.at(-1)),
+    kbps: round(list.reduce((n, p) => n + p.data.length, 0) * 8 / (list.length * 10), 1),
+    kbpsOnWire: round(packets.reduce((n, p) => n + (codec === CODEC_OPUS ? p.opus : p.pcm).byteLength, 0) * 8 / (list.length * 10), 1),
+    starts: list.filter(p => p.flags & FLAG_START).length,
+  };
+  checks[name] = Math.abs(mid) < 2 && sorted.at(-1) - sorted[0] < 1 && result[name].starts === 1;
+  const prevs = list.filter((p, i) => i && p.prev && String(p.prev) === String(list[i - 1].data)).length;
+  checks[name + 'Prev'] = codec === CODEC_OPUS ? prevs === list.length - 1 : list.every(p => !p.prev);
+}
+const steps = packets.slice(1).map((p, i) => p.pts - packets[i].pts);
+result.ptsStepMs = { min: round(Math.min(...steps), 5), max: round(Math.max(...steps), 5) };
+result.truthMovedMs = round(truths.at(-1) - truths[0]);
+result.driftPpm = round(enc.stats.driftPpm, 1);
+result.packets = packets.length;
+result.levelsPerSecond = round(levels / seconds, 1);
+const age = packets.map(p => p.ready - p.pts).sort((a, b) => a - b);
+result.readyAfterMs = { p50: round(age[age.length >> 1], 1), p99: round(age[Math.floor(age.length * .99)], 1), max: round(age.at(-1), 1) };
+checks.steps = Math.min(...steps) > 9.99 && Math.max(...steps) < 10.01;
+checks.seq = packets.every((p, i) => p.seq === packets[0].seq + i);
+
+// ---- bit rates and cost with real music ----
+async function run(source, ms, want = { opus: true, pcm: true }) {
+  packets.length = 0;
+  enc.want(want);
+  enc.setInput(source.node);
+  await wait(ms);
+  enc.setInput(null);
+  await wait(100);
+  return [...packets];
+}
+t = performance.now();
+const beat = await createSource('test', { ctx });
+result.beatMadeInMs = round(performance.now() - t, 0);
+const heard = await run(beat, 5000);
+beat.stop();
+const bytes = (list, key) => round(list.reduce((n, p) => n + p[key].byteLength, 0) * 8 / (list.length * 10), 1);
+result.beat = {
+  packets: heard.length, opusKbpsOnWire: bytes(heard, 'opus'), pcmKbpsOnWire: bytes(heard, 'pcm'),
+  opusKbps: round(heard.reduce((n, p) => n + decodePacket(p.opus).data.length, 0) * 8 / (heard.length * 10), 1),
+  biggestOpus: Math.max(...heard.map(p => p.opus.byteLength)),
+};
+checks.beat = heard.length > 480 && heard.every(p => !p.silent);
+// ---- other bit rates, changed while it plays ----
+result.rates = {};
+for (const bits of [128000, 96000, 64000]) {
+  enc.bitrate = bits;
+  const source = await createSource('test', { ctx });
+  const list = await run(source, 3000);
+  source.stop();
+  result.rates[bits / 1000] = {
+    opusKbps: round(list.reduce((n, p) => n + decodePacket(p.opus).data.length, 0) * 8 / (list.length * 10), 1),
+    kbpsOnWire: bytes(list, 'opus'), biggest: Math.max(...list.map(p => p.opus.byteLength)),
+  };
+}
+enc.bitrate = 160000;
+{
+  const source = await createSource('test', { ctx });
+  setTimeout(() => { enc.bitrate = 96000; result.changedAt = packets.length; }, 1500);
+  await run(source, 3000);
+  source.stop();
+  const { list, out } = await unpack(CODEC_OPUS), { out: plain } = await unpack(CODEC_PCM);
+  // How far the decoded sound is from the original, frame by frame. The takeover must not stand out.
+  const noise = [];
+  for (let f = 5; f < list.length - 2; f++) {
+    let e = 0, all = 1e-9;
+    for (let k = 0; k < 480; k++) { const i = f * 480 + k; e += (out[i + 120] - plain[i]) ** 2; all += plain[i] ** 2; }
+    noise[f] = 10 * Math.log10(e / all);
+  }
+  const part = (a, b) => noise.slice(a, b).filter(Number.isFinite).sort((x, y) => x - y);
+  const at = result.changedAt, sizes = list.map(p => p.data.length);
+  const mean = a => round(a.reduce((x, y) => x + y, 0) / a.length * .8, 1);
+  result.change = {
+    kbpsBefore: mean(sizes.slice(10, at)), kbpsAfter: mean(sizes.slice(at + 15)),
+    noiseBefore: part(5, at).map(x => round(x, 1)).at(-5), noiseAfter: part(at + 15).map(x => round(x, 1)).at(-5), noiseAtChange: round(Math.max(...part(at + 5, at + 15)), 1),
+  };
+  checks.change = result.change.kbpsAfter < 110 && list.length > 280 && list.every((p, i) => !i || (p.seq === list[i - 1].seq + 1 && p.prev))
+    && result.change.noiseAtChange < result.change.noiseAfter + 3;
+  enc.bitrate = 160000;
+}
+const only = await run(await createSource('test', { ctx }), 500, { pcm: true });
+checks.onlyPcm = only.length > 40 && only.every(p => p.pcm && !p.opus);
+const none = await run(await createSource('test', { ctx }), 300, {});
+checks.nothingWanted = none.length === 0;
+
+// ---- files ----
+function wav(samples, rate = 44100) {
+  const v = new DataView(new ArrayBuffer(44 + samples.length * 4));
+  const text = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 4, true); text(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 16, true); text(36, 'data'); v.setUint32(40, samples.length * 4, true);
+  samples.forEach((s, i) => { v.setInt16(44 + i * 4, s * 32767, true); v.setInt16(46 + i * 4, s * 32767, true); });
+  return v.buffer;
+}
+const tone = (hz, s, rate = 44100) => Float32Array.from({ length: s * rate }, (_, i) => 0.5 * Math.sin(2 * Math.PI * hz * i / rate));
+const files = [
+  new File([wav(tone(500, 1.5))], 'One.wav', { type: 'audio/wav' }),
+  new File(['this is no music'], 'Broken.wav', { type: 'audio/wav' }),
+  new File([wav(tone(1000, 1.5))], 'Two.wav', { type: 'audio/wav' }),
+  new File(['x'], 'cover.jpg', { type: 'image/jpeg' }),
+];
+packets.length = 0;
+enc.want({ pcm: true });
+const file = await createSource('file', { ctx, files });
+let told = 0;
+file.oncontrols = () => told++;
+enc.setInput(file.node);
+const c = file.controls;
+result.file = { title: file.title, count: c.count, duration: round(c.duration, 0), hasVideo: file.hasVideo };
+await wait(2600);
+result.file.after = { title: c.title, index: c.index, position: round(c.position, 0), paused: c.paused, media: file.media.tagName, name: file.file.name };
+const { out: played } = await unpack(CODEC_PCM);
+// The silence between the two files.
+let gap = 0, longest = 0;
+for (let i = 4800; i < played.length; i++) { if (Math.abs(played[i]) < 1e-3) { gap++; longest = Math.max(longest, gap); } else gap = 0; }
+result.file.gapMs = round(longest / 48, 1);
+c.pause(); await wait(200);
+checks.filePaused = c.paused;
+c.prev(); await wait(300);
+checks.filePrev = c.index === 0 && c.paused; // over the broken one between them
+c.next(); await wait(300);
+c.play(); await wait(300);
+c.seek(1000); await wait(200);
+result.file.seek = [c.position, c.index, c.paused];
+checks.fileSeek = c.position > 1000 && c.position < 1500 && !c.paused;
+await wait(900);
+checks.fileEnd = c.paused && c.index === 2;
+c.play(); await wait(300);
+checks.fileAgain = c.index === 0 && !c.paused && c.position < 400;
+c.next(); await wait(300);
+checks.fileNext = c.index === 2 && !c.paused;
+result.file.told = told;
+checks.file = result.file.count === 3 && result.file.after.title === 'Two';
+file.stop();
+checks.badFile = await createSource('file', { ctx, file: files[1] }).then(() => false, e => e.code === 'file-unsupported');
+
+// A film: recorded here, from a canvas and the beat.
+{
+  const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+  const pen = canvas.getContext('2d');
+  const beat = await createSource('test', { ctx }), into = ctx.createMediaStreamDestination();
+  beat.node.connect(into);
+  const film = new MediaRecorder(new MediaStream([...canvas.captureStream(30).getTracks(), ...into.stream.getTracks()]), { mimeType: 'video/webm' });
+  const parts = [];
+  film.ondataavailable = e => parts.push(e.data);
+  film.start();
+  for (let i = 0; i < 30; i++) { pen.fillStyle = `hsl(${i * 12} 90% 50%)`; pen.fillRect(0, 0, 320, 180); await wait(33); }
+  await new Promise(done => { film.onstop = done; film.stop(); });
+  beat.stop();
+  const source = await createSource('file', { ctx, file: new File(parts, 'Film.webm', { type: 'video/webm' }) });
+  const list = await run(source, 600, { pcm: true });
+  result.film = { hasVideo: source.hasVideo, tag: source.media.tagName, file: source.file.name, loud: Math.max(...list.map(p => new Int16Array(p.pcm, 24).reduce((m, v) => Math.max(m, Math.abs(v)), 0))) };
+  checks.film = source.hasVideo && source.media.tagName === 'VIDEO' && result.film.loud > 3000;
+  source.stop();
+}
+
+// ---- sharing that goes wrong ----
+{
+  const real = navigator.mediaDevices.getDisplayMedia;
+  const picture = () => document.createElement('canvas');
+  const answer = async fake => {
+    navigator.mediaDevices.getDisplayMedia = fake;
+    try { await createSource('tab', { ctx }); return 'nothing thrown'; } catch (e) { return e.code + (e.system ? ' by the system' : ''); }
+  };
+  const canvas = picture();
+  canvas.getContext('2d');
+  const over = () => { const t = ctx.createMediaStreamDestination().stream; t.getTracks()[0].stop(); return t; };
+  result.sharing = [
+    await answer(async () => canvas.captureStream()),
+    await answer(async () => over()),
+    await answer(async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }),
+    await answer(async () => { throw new DOMException('Permission denied by system', 'NotAllowedError'); }),
+    await answer(undefined),
+  ];
+  checks.sharing = String(result.sharing) === 'no-audio,no-audio by the system,capture-denied,capture-denied by the system,capture-unsupported';
+  navigator.mediaDevices.getDisplayMedia = real;
+}
+
+// ---- microphone (Chrome's artificial one: beeps) and silence ----
+const mic = await createSource('mic', { ctx });
+const beeps = await run(mic, 1500, { pcm: true });
+checks.mic = beeps.some(p => new Int16Array(p.pcm, 24).some(v => Math.abs(v) > 500));
+result.mic = mic.title;
+mic.stop();
+const quiet = new GainNode(ctx, { gain: 0 });
+const nothing = await run({ node: quiet }, 1600, { opus: true, pcm: true });
+result.silence = { packets: nothing.length, silentAfter: nothing.findIndex(p => p.silent), opusBytes: nothing.at(-1).opus.byteLength };
+checks.silence = result.silence.silentAfter > 95 && result.silence.silentAfter < 105 && nothing.at(-1).silent;
+
+// ---- the context stands still ----
+packets.length = 0;
+const again = await createSource('test', { ctx });
+enc.want({ pcm: true });
+enc.setInput(again.node);
+await wait(1500);
+await ctx.suspend(); await wait(700); await ctx.resume();
+await wait(1800);
+const flagged = packets.map((p, i) => [i, decodePacket(p.pcm).flags & FLAG_START]).filter(x => x[1]).map(x => x[0]);
+const hole = packets.findIndex((p, i) => i && p.pts - packets[i - 1].pts > 100);
+const last = packets.at(-1);
+result.stall = { starts: flagged.length, jumpMs: hole > 0 ? round(packets[hole].pts - packets[hole - 1].pts, 1) : null, age: round(last.ready - last.pts, 1) };
+checks.stall = flagged.length === 2 && flagged[1] === hole && Math.abs(last.ready - last.pts) < 30;
+again.stop();
+enc.close();
+
+window.done = { ok: Object.values(checks).every(Boolean), failed: Object.keys(checks).filter(k => !checks[k]), ...result };
+</script>

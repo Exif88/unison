@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Unison lab host</title>
+<button>Capture</button>
+<script type="module">
+// The capturing side of dev/lab/capture-tab.mjs: takes the other tab and keeps every packet.
+import { now } from '../../js/time.js';
+import { Encoder } from '../../js/audio/encoder.js';
+import { createSource } from '../../js/audio/source.js';
+import { decodePacket, FLAG_START } from '../../js/net/packet.js';
+
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+const enc = new Encoder({ ctx });
+await enc.init();
+const packets = [];
+enc.onpacket = p => packets.push({ ...p, ready: now() });
+enc.want({ opus: true, pcm: true });
+
+document.querySelector('button').onclick = async () => {
+  try {
+    const source = window.source = await createSource('tab', { ctx, onended: () => { window.endedAt = now(); } });
+    enc.setInput(source.node);
+    window.info = { title: source.title, surface: source.surface, localMuted: source.localMuted, hasVideo: source.hasVideo,
+      video: source.videoTrack?.getSettings() };
+  } catch (e) { window.info = { error: e.code || e.name, system: e.system, message: e.message }; }
+};
+
+window.measure = (other, reports) => {
+  const list = packets.map(p => decodePacket(p.pcm));
+  const left = new Float32Array(list.length * 480), right = new Float32Array(list.length * 480);
+  list.forEach((p, i) => { const s = new Int16Array(p.data.buffer); for (let k = 0; k < 480; k++) { left[i * 480 + k] = s[k * 2] / 32768; right[i * 480 + k] = s[k * 2 + 1] / 32768; } });
+  const rows = [];
+  const period = other.seconds * 1000;
+  for (let i = 0; i < left.length; i++) {
+    if (Math.abs(left[i]) < 0.35) continue;
+    const pts = list[Math.floor(i / 480)].pts + (i % 480) / 48, ready = packets[Math.floor(i / 480)].ready;
+    const then = reports.reduce((a, b) => Math.abs(b.at - pts) < Math.abs(a.at - pts) ? b : a);
+    const phase = ((pts - then.made0) % period + period) % period;
+    // The capture is a little late, never early: the last click before it is the one.
+    const click = [...other.clicks].reverse().find(c => c / 48 <= phase + 3) ?? other.clicks.at(-1) - period * 48;
+    rows.push({ late: phase - click / 48, ready: ready - pts + phase - click / 48 });
+    i += 4000;
+  }
+  // A steady tone obeys x[n+1] = 2 cos(w) x[n] - x[n-1]; where it does not, something is missing.
+  const w = 2 * Math.cos(2 * Math.PI * 400 / 48000);
+  let breaks = 0, begun = right.findIndex(v => Math.abs(v) > 0.05), at = 0;
+  const where = [];
+  for (let i = begun + 4800; i < right.length - 1; i++) {
+    if (Math.abs(right[i + 1] - w * right[i] + right[i - 1]) > 0.01 && i - at > 480) { breaks++; at = i; where.push(Math.round((i - begun) / 48)); }
+  }
+  const sorted = key => rows.map(r => r[key]).sort((a, b) => a - b);
+  const loudest = Math.max(...packets.map(p => new Int16Array(p.pcm, 24).reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+  if (!rows.length) return { packets: list.length, clicks: 0, loudest, begun, track: window.source.videoTrack.readyState };
+  const sum = a => ({ min: +a[0].toFixed(2), median: +a[a.length >> 1].toFixed(2), max: +a.at(-1).toFixed(2) });
+  // A packet can never be ready before its 10 ms are over; the quickest ones are ready right then. If this moves, the
+  // clock in the encoder is wrong.
+  const quickest = [];
+  for (let i = 0; i + 500 <= packets.length; i += 500) quickest.push(+Math.min(...packets.slice(i, i + 500).map(p => p.ready - p.pts)).toFixed(2));
+  return {
+    quickest, packets: list.length, clicks: rows.length, soundAfterMs: begun / 48,
+    ptsBehindMs: sum(sorted('late')), readyBehindMs: sum(sorted('ready')),
+    first: rows.slice(0, 3).map(r => +r.late.toFixed(2)), last: rows.slice(-3).map(r => +r.late.toFixed(2)),
+    breaks, where: where.slice(0, 20), starts: list.filter(p => p.flags & FLAG_START).length, tone: Math.max(...right.subarray(48000, 58000)),
+  };
+};
+window.reset = () => { packets.length = 0; };
+window.count = () => packets.length;
+</script>

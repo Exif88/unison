@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lab: one tab of the link test</title>
+<!-- One device in one tab, driven by dev/test/link.test.mjs. ?role=host | ?role=sat&id=x   The signal is a
+     BroadcastChannel, one per &room=. &far makes the connection look like one across the internet, &relay=ws://…/mqtt
+     allows our own relay and &apart keeps the two from finding a direct way. -->
+<script type="module">
+import { HostHub, SatLink } from '../../js/net/link.js';
+import { now } from '../../js/time.js';
+import { encodePacket, decodePacket } from '../../js/net/packet.js';
+
+const q = new URLSearchParams(location.search);
+const role = q.get('role'), id = q.get('id') || 'h';
+
+if (q.has('far')) {
+  RTCPeerConnection.prototype.getStats = async () => new Map([
+    ['T', { type: 'transport', selectedCandidatePairId: 'P' }],
+    ['P', { type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R' }],
+    ['L', { type: 'local-candidate', candidateType: 'srflx', address: '198.51.100.2' }],
+    ['R', { type: 'remote-candidate', candidateType: 'srflx', address: '203.0.113.9' }],
+  ]);
+}
+
+const channel = new BroadcastChannel('link-lab-' + q.get('room'));
+const signal = {
+  onmessage: null,
+  send(to, data) {
+    if (q.has('apart')) {
+      if (data.t === 'ice') return;
+      if (data.sdp) data = { ...data, sdp: data.sdp.replace(/^a=candidate.*\r\n/gm, '') };
+    }
+    setTimeout(() => channel.postMessage({ from: id, to, data }), 0);
+  },
+};
+channel.onmessage = ({ data: m }) => { if (m.to === id || (m.to === 'host' && role === 'host')) signal.onmessage?.(m); };
+
+const log = [];
+const note = text => log.push({ at: Math.round(now()), text });
+window.lab = { log, now, texts: () => log.map(l => l.text) };
+addEventListener('pageshow', e => { if (e.persisted) note('from the cache'); });
+
+if (role === 'host') {
+  const peers = new Map();
+  const hub = new HostHub({ signal, iceServers: [], room: 'LAB' + q.get('room'), id, relay: q.get('relay') });
+  hub.onjoin = p => { peers.set(p.id, p); note('join ' + p.id); };
+  hub.onleave = (p, why) => { if (peers.get(p.id) === p) peers.delete(p.id); note('leave ' + p.id + ' ' + why); };
+  let seq = 0, playing = false, size = 400, dropped = 0;
+  const data = new Uint8Array(4000);
+  // A worker's timer stands in for the capture worklet: neither is slowed down in a background tab.
+  const beat = new Worker(URL.createObjectURL(new Blob([
+    'let n=0,t0=performance.now();setInterval(()=>{while(performance.now()-t0>=n*10){postMessage(n++)}},2)'])));
+  beat.onmessage = () => {
+    if (!playing) return;
+    const buf = encodePacket({ seq: seq++, pts: now(), frames: 480, data: data.subarray(0, size) }, { codec: 1 });
+    dropped += peers.size - hub.sendAudio(buf, [...peers.keys()]);
+  };
+  Object.assign(window.lab, {
+    hub, peers,
+    play(bytes) { size = bytes; seq = dropped = 0; playing = true; },
+    stop() { playing = false; return { sent: seq, dropped }; },
+    list: () => [...peers.values()].map(p => ({ id: p.id, state: p.state, path: p.path, rtt: p.rtt })),
+  });
+} else {
+  const link = new SatLink({ signal, iceServers: [], room: 'LAB' + q.get('room'), id, relay: q.get('relay') });
+  let got = [];
+  link.onstate = s => note(s);
+  link.onaudio = (buf, at) => { const p = decodePacket(buf); got.push([p.seq, at - p.pts, at]); };
+  Object.assign(window.lab, {
+    link,
+    clear() { got = []; },
+    got: () => got,
+  });
+}
+</script>

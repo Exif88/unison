@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cinema view</title>
+<link rel="stylesheet" href="../../css/base.css">
+<link rel="stylesheet" href="../../css/host.css">
+<link rel="stylesheet" href="../../css/cinema.css">
+</head>
+<body>
+<script type="module">
+// The view in every state, to look at:   dev/lab/cinema-view.html?show=tab|file|black|sound|waiting|over
+// The tab is a canvas that is captured, the film is dev/out/cinema-scene.mp4 (node dev/lab/cinema-film.mjs scene).
+import { COLORS } from '../../js/config.js';
+import { createStore } from '../../js/session/store.js';
+import { createSource } from '../../js/audio/source.js';
+import { createCinema } from '../../js/ui/cinema.js';
+
+const show = new URLSearchParams(location.search).get('show') || 'tab';
+const people = [['Notebook', 'ok'], ['Mia’s iPhone', 'ok'], ['Pixel 9', 'ok'], ['iPad kitchen', 'ok'], ['Jonas', 'syncing']];
+const store = createStore({
+  phase: 'live', source: null, delay: { mode: 'auto', ms: 200, needMs: 60 },
+  devices: people.slice(0, show === 'file' ? 5 : 4).map(([name, state], i) => ({ id: 'd' + i, self: !i, name, state, color: COLORS[i].hex, muted: false })),
+});
+let source = null;
+const host = window.host = {
+  get state() { return store.state; }, subscribe: store.subscribe, levels: () => ({ rms: .2, peak: .4, low: .1 }),
+  engine: { delayNow: () => store.state.delay.ms, get source() { return source; } },
+  setDelay(mode) { store.set({ delay: { ...store.state.delay, mode } }); },
+};
+
+// Evening over a lake, with a boat that crosses it: bright and dark areas, straight edges, slow movement.
+function scene() {
+  const c = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 }), g = c.getContext('2d');
+  const paint = t => {
+    if (show === 'black') { g.fillStyle = '#000'; g.fillRect(0, 0, 1920, 1080); return; }
+    const sky = g.createLinearGradient(0, 0, 0, 640);
+    sky.addColorStop(0, '#29406b'); sky.addColorStop(.6, '#d98a6a'); sky.addColorStop(1, '#ffe2b0');
+    g.fillStyle = sky; g.fillRect(0, 0, 1920, 640);
+    g.fillStyle = '#fff3d6'; g.beginPath(); g.arc(1310, 560, 74, 0, 7); g.fill();
+    g.fillStyle = '#3b3550';
+    g.beginPath(); g.moveTo(0, 640);
+    for (let x = 0; x <= 1920; x += 40) g.lineTo(x, 560 - 90 * Math.abs(Math.sin(x * .0031)) - 30 * Math.sin(x * .013));
+    g.lineTo(1920, 640); g.fill();
+    const lake = g.createLinearGradient(0, 640, 0, 1080);
+    lake.addColorStop(0, '#c98f73'); lake.addColorStop(1, '#1d2743');
+    g.fillStyle = lake; g.fillRect(0, 640, 1920, 440);
+    g.fillStyle = 'rgb(255 243 214 / .55)';
+    for (let i = 0; i < 26; i++) g.fillRect(1310 - 90 - i * 3 + 14 * Math.sin(t * 2 + i), 650 + i * 15, 180 + i * 6 - 40 * Math.sin(t * 1.4 + i * 2), 4);
+    const x = 420 + (t * 30) % 1000;
+    g.fillStyle = '#141624';
+    g.beginPath(); g.moveTo(x, 800); g.lineTo(x + 260, 800); g.lineTo(x + 215, 846); g.lineTo(x + 40, 846); g.fill();
+    g.beginPath(); g.moveTo(x + 120, 790); g.lineTo(x + 120, 560); g.lineTo(x + 236, 780); g.fill();
+  };
+  setInterval(() => paint(performance.now() / 1000), 33);
+  paint(0);
+  return c;
+}
+
+const cinema = window.cinema = createCinema({ host });
+if (show === 'tab' || show === 'black') source = { kind: 'tab', videoTrack: scene().captureStream(30).getVideoTracks()[0], controls: null };
+if (show === 'waiting') source = { kind: 'tab', videoTrack: document.createElement('canvas').captureStream(0).getVideoTracks()[0], controls: null };
+if (show === 'sound') source = { kind: 'test', videoTrack: null, controls: null };
+if (show === 'file') {
+  const ctx = new AudioContext();
+  const file = new File([await (await fetch('../out/cinema-scene.mp4')).blob()], 'Evening on the lake.mp4', { type: 'video/mp4' });
+  source = await createSource('file', { ctx, files: [file] });
+  source.media.muted = true;
+}
+const describe = () => source && { kind: source.kind, title: source.title || 'A tab', hasVideo: true, controls: source.controls };
+if (source) source.oncontrols = () => store.set({ source: describe() });
+store.set({ source: describe() });
+cinema.open(document.body);
+window.source = source;
+
+// Drops a small subtitle file on the page, as a person would.
+window.dropWords = (text = '1\n00:00:00,000 --> 00:09:00,000\nShe said she would wait by the water.\n<i>That was eleven years ago.</i>\n', name = 'evening.srt', let_go = true) => {
+  const data = new DataTransfer();
+  data.items.add(new File([text], name));
+  const target = document.querySelector('.cinema-stage');
+  for (const type of let_go ? ['dragenter', 'dragover', 'drop'] : ['dragenter', 'dragover']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+};
+window.key = (key, code = '') => document.querySelector('.cinema').dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }));
+window.ready = true;
+</script>
+</body>
+</html>

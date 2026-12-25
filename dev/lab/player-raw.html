@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>How good are this browser's raw output timestamps?</title>
+<script type="module">
+// Prints what getOutputTimestamp() really gives here: noise, steps, and whether it contains the output latency.
+const src = `registerProcessor('tick', class extends AudioWorkletProcessor {
+  constructor() { super(); this.n = 0; }
+  process() { if (++this.n % 12 === 0) this.port.postMessage(currentFrame); return true; }
+});`;
+const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+
+async function probe(rate) {
+  const ctx = new AudioContext(rate ? { sampleRate: rate, latencyHint: 'interactive' } : { latencyHint: 'interactive' });
+  await ctx.audioWorklet.addModule(url);
+  const node = new AudioWorkletNode(ctx, 'tick');
+  node.connect(ctx.destination);
+  const got = [];
+  node.port.onmessage = () => {
+    const s = ctx.getOutputTimestamp();
+    got.push([s.contextTime, s.performanceTime, ctx.currentTime, performance.now()]);
+  };
+  await new Promise(r => setTimeout(r, 6000));
+  const early = got.slice(0, 5).map(g => (g[1] - g[0] * 1000).toFixed(3));
+  const use = got.filter((g, i) => i > 30);
+  const xs = use.map(g => g[0]), ys = use.map(g => g[1] - g[0] * 1000);
+  const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+  let sxy = 0, sxx = 0;
+  xs.forEach((x, i) => { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) ** 2; });
+  const slope = sxy / sxx;
+  const res = xs.map((x, i) => ys[i] - my - slope * (x - mx)).sort((a, b) => a - b);
+  const lead = use.map(g => g[1] + (g[2] - g[0]) * 1000 - g[3]).sort((a, b) => a - b);
+  const q = (a, p) => +a[Math.floor(p * (a.length - 1))].toFixed(4);
+  const steps = [...new Set(use.slice(1).map((g, i) => Math.round((g[0] - use[i][0]) * ctx.sampleRate * 100) / 100))].slice(0, 12);
+  const out = { rate: ctx.sampleRate, base: ctx.baseLatency, out: ctx.outputLatency, early, ppm: slope * 1000, n: use.length,
+    residual: [q(res, 0), q(res, .05), q(res, .5), q(res, .95), q(res, 1)], lead: [q(lead, 0), q(lead, .5), q(lead, 1)], steps };
+  await ctx.close();
+  return out;
+}
+const a = await probe(48000), b = await probe(44100), c = await probe(0);
+window.done = { ok: true, a, b, c };
+</script>

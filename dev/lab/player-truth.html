@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Two players, heard from outside</title>
+<button id="go">go</button>
+<script type="module">
+// Everything else trusts getOutputTimestamp(). Here the browser's own mixer is the ear: two players in one page play the
+// same pulses, the second one 60 ms later, and the captured sound of this very tab says how far apart they really are.
+// That includes what the browser does to a context that does not run at the sound card's rate.
+//   node dev/lab/player-truth.mjs [rateA] [rateB]
+import { room, pulses, PULSE_EVERY, spread } from './player-rig.js';
+const q = new URLSearchParams(location.search), rate = k => +(q.get(k) || 48000);
+document.getElementById('go').onclick = async () => {
+  try {
+    const media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true });
+    const reader = new MediaStreamTrackProcessor({ track: media.getAudioTracks()[0] }).readable.getReader(), blocks = [];
+    (async () => {
+      for (;;) {
+        const { value: a, done } = await reader.read();
+        if (done) return;
+        const l = new Float32Array(a.numberOfFrames);
+        a.copyTo(l, { planeIndex: 0, format: 'f32-planar' });
+        blocks.push({ at: a.timestamp, l, rate: a.sampleRate });
+        a.close();
+      }
+    })();
+    const seconds = 20, apart = 60;
+    await room({ signal: pulses, seconds, delay: 300, players: [{ codec: 'pcm', rate: rate('a') }, { codec: 'pcm', rate: rate('b'), delay: 300 + apart }] });
+    media.getTracks().forEach(t => t.stop());
+
+    const x = new Float32Array(blocks.reduce((n, b) => n + b.l.length, 0));
+    let n = 0;
+    for (const b of blocks) { x.set(b.l, n); n += b.l.length; }
+    const at = [], half = 192;
+    for (let i = half; i < x.length - half; i++) {
+      if (Math.abs(x[i]) < 0.1) continue;
+      let e = 0, m = 0;
+      for (let j = i - 96; j < i + 288; j++) { const v = x[j] ** 2; e += v; m += v * j; }
+      at.push(m / e / blocks[0].rate * 1000);
+      i += 2 * half;
+    }
+    // Pulses alternate: A, 60 ms, B, 65 ms, A …
+    const gaps = at.slice(1).map((v, i) => v - at[i]), every = PULSE_EVERY / 48;
+    const ab = gaps.filter(g => Math.abs(g - apart) < 2.4).map(g => g - apart), ba = gaps.filter(g => Math.abs(g - (every - apart)) < 2.4).map(g => every - apart - g);
+    window.done = { ok: ab.length > 50, rates: [rate('a'), rate('b')], pulses: at.length, bLaterThanA: { fromAB: spread(ab), fromBA: spread(ba) }, second: spread(ab.slice(ab.length >> 1)) };
+  } catch (e) { window.done = { ok: false, error: String(e) }; }
+};
+</script>

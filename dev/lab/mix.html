@@ -1,0 +1,164 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mix: levels, timing, peaks</title>
+<script type="module">
+// Measures the real audio nodes of js/audio/mix.js offline: node dev/lab.mjs dev/lab/mix.html
+import { createMixNode, mixFor } from '../../js/audio/mix.js';
+
+const RATE = 48000;
+const failed = [], out = {};
+const check = (name, ok, value) => { if (!ok) failed.push(`${name}: ${value}`); };
+const db = x => +(20 * Math.log10(Math.max(x, 1e-9))).toFixed(2);
+const rms = (...channels) => Math.sqrt(channels.reduce((s, c) => s + c.reduce((a, v) => a + v * v, 0) / c.length, 0));
+const peak = (...channels) => Math.max(...channels.map(c => c.reduce((a, v) => Math.max(a, Math.abs(v)), 0)));
+
+// channels = [Float32Array] (mono) or [left, right]. Returns what the two speakers of the device get.
+async function play(channels, mix, during) {
+  const ctx = new OfflineAudioContext(2, channels[0].length, RATE);
+  const buffer = ctx.createBuffer(channels.length, channels[0].length, RATE);
+  channels.forEach((c, i) => buffer.copyToChannel(c, i));
+  const node = createMixNode(ctx);
+  if (mix) node.set(mix, { rampMs: 0 });
+  const src = new AudioBufferSourceNode(ctx, { buffer });
+  src.connect(node.input);
+  node.output.connect(ctx.destination);
+  src.start();
+  during?.(ctx, node);
+  const r = await ctx.startRendering();
+  return [r.getChannelData(0), r.getChannelData(1)];
+}
+
+// Repeatable pink noise: music has about the same energy in every octave.
+function pink(n, seed) {
+  let s = seed, b0 = 0, b1 = 0, b2 = 0;
+  return Float32Array.from({ length: n }, () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const w = s / 2 ** 31 - 1;
+    b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.963 * b1 + w * 0.2965164; b2 = 0.57 * b2 + w * 1.0526913;
+    return (b0 + b1 + b2 + w * 0.1848) * 0.04;
+  });
+}
+const N = RATE * 2;
+const mid = pink(N, 1), side = pink(N, 77);
+const music = [mid.map((m, i) => m + side[i] * 0.5), mid.map((m, i) => m - side[i] * 0.5)]; // sides 6 dB below the middle
+const zero = new Float32Array(N);
+const click = at => { const c = new Float32Array(4800); c[at] = 0.7; return c; };
+const roles = ['all', 'left', 'right', 'center', 'rear-left', 'rear-right', 'sub'];
+
+// 1. Timing: when does the first sample come out, and when the loudest?
+out.timing = {};
+for (const role of roles) {
+  const c = click(1000);
+  const [l, r] = await play([c, c], mixFor(role));
+  const first = l.findIndex(v => Math.abs(v) > 1e-4), top = l.reduce((b, v, i) => Math.abs(v) > Math.abs(l[b]) ? i : b, 0);
+  out.timing[role] = { firstMs: (first - 1000) / 48, loudestMs: +((top - 1000) / 48).toFixed(2) };
+  check(role + ' same time in both speakers', r.findIndex(v => Math.abs(v) > 1e-4) === first, 'differs');
+}
+for (const role of ['all', 'left', 'right', 'center']) {
+  check(role + ' adds no delay', out.timing[role].firstMs === 0 && out.timing[role].loudestMs === 0, JSON.stringify(out.timing[role]));
+}
+for (const role of ['rear-left', 'rear-right']) {
+  check(role + ' comes later', out.timing[role].firstMs >= 12.9 && out.timing[role].loudestMs < 13.2, JSON.stringify(out.timing[role]));
+}
+
+// 2. Phase of the paths with filters, as group delay from the impulse response.
+async function groupDelay(role, hz) {
+  const c = new Float32Array(48000); c[0] = 0.5;
+  const [h] = await play([c, c], mixFor(role));
+  const phase = f => {
+    let re = 0, im = 0;
+    for (let i = 0; i < h.length; i++) { const a = 2 * Math.PI * f * i / RATE; re += h[i] * Math.cos(a); im -= h[i] * Math.sin(a); }
+    return Math.atan2(im, re);
+  };
+  const d = hz * 0.002;
+  let dp = phase(hz + d) - phase(hz - d);
+  if (dp > Math.PI) dp -= 2 * Math.PI; if (dp < -Math.PI) dp += 2 * Math.PI;
+  return +(-dp / (2 * Math.PI * 2 * d) * 1000).toFixed(3);
+}
+out.groupDelayMs = { center: {}, sub: {} };
+for (const hz of [100, 500, 1000, 1800, 3000, 6000, 12000]) out.groupDelayMs.center[hz] = await groupDelay('center', hz);
+for (const hz of [40, 60, 80, 120]) out.groupDelayMs.sub[hz] = await groupDelay('sub', hz);
+check('the middle stays in time', Object.values(out.groupDelayMs.center).every(v => Math.abs(v) < 0.1), JSON.stringify(out.groupDelayMs.center));
+check('the bass stays close', Object.values(out.groupDelayMs.sub).every(v => v < 2.5), JSON.stringify(out.groupDelayMs.sub));
+
+// 3. 'all' is the sound itself, bit by bit.
+{
+  const [l, r] = await play(music, mixFor('all'));
+  check('untouched stereo', l.every((v, i) => v === music[0][i]) && r.every((v, i) => v === music[1][i]), 'changed');
+}
+
+// 4. Levels against 'all': ordinary music, one channel only, mono, ambience only.
+const inputs = { music, 'left only': [music[0], zero], 'right only': [zero, music[1]], mono: [mid], ambience: [side, side.map(v => -v)] };
+out.levels = {};
+for (const [name, input] of Object.entries(inputs)) {
+  const ref = name === 'mono' ? rms(mid, mid) : name === 'music' ? rms(...music) : name === 'ambience' ? rms(side, side) : rms(music[0]) * Math.SQRT2;
+  out.levels[name] = {};
+  for (const role of roles) out.levels[name][role] = db(rms(...await play(input, mixFor(role))) / ref);
+}
+const lv = out.levels;
+for (const role of ['left', 'right', 'center']) check(role + ' as loud as all', Math.abs(lv.music[role]) < 1.5, lv.music[role]);
+for (const role of ['rear-left', 'rear-right']) check(role + ' a little under it', lv.music[role] < -0.5 && lv.music[role] > -3.5, lv.music[role]);
+check('left lands left', lv['left only'].left > -0.1 && lv['left only'].right < -100, JSON.stringify(lv['left only']));
+check('left lands more at the back left', lv['left only']['rear-left'] - lv['left only']['rear-right'] > 4, JSON.stringify(lv['left only']));
+check('right lands right', lv['right only'].right > -0.1 && lv['right only'].left < -100, JSON.stringify(lv['right only']));
+check('mono reaches everybody', roles.filter(r => r !== 'sub').every(r => lv.mono[r] > -9), JSON.stringify(lv.mono));
+check('ambience goes to the back, not the middle', lv.ambience['rear-left'] > 0 && lv.ambience.center < -100, JSON.stringify(lv.ambience));
+
+// 5. From party to surround: the power of the whole room must not jump.
+const rooms = {
+  'front + 2 back': ['center', 'rear-left', 'rear-right'],
+  'left right': ['left', 'right'],
+  'left right + 1 back': ['left', 'right', 'rear-left'],
+  'middle left': ['center', 'left'],
+  'five': ['left', 'right', 'center', 'rear-left', 'rear-right'],
+  'six, bass': ['left', 'right', 'center', 'rear-left', 'rear-right', 'sub'],
+  'nine, uneven': ['left', 'left', 'left', 'right', 'right', 'center', 'rear-left', 'rear-right', 'rear-right'],
+  'four in front, two back': ['left', 'left', 'right', 'center', 'rear-left', 'rear-right'],
+};
+out.roomChangeDb = {};
+for (const [name, present] of Object.entries(rooms)) {
+  let power = 0;
+  for (const role of present) power += rms(...await play(music, mixFor(role, { roles: present }))) ** 2;
+  out.roomChangeDb[name] = db(Math.sqrt(power / (present.length * rms(...music) ** 2)));
+  check('no jump: ' + name, Math.abs(out.roomChangeDb[name]) < 3, out.roomChangeDb[name]);
+}
+
+// 6. The loudest sounds there are: nothing may pass full scale.
+const tone = (hz, sign) => Float32Array.from({ length: 9600 }, (_, i) => sign * Math.sin(2 * Math.PI * hz * i / RATE));
+const square = sign => Float32Array.from({ length: 9600 }, (_, i) => (i % 400 < 200 ? 1 : -1) * sign);
+const noise = seed => { let s = seed; return Float32Array.from({ length: 9600 }, () => (s = (s * 1664525 + 1013904223) >>> 0) & 65536 ? 1 : -1); };
+const loud = {
+  'voices 1.8 kHz': [tone(1800, 1), tone(1800, 1)], 'opposite 1 kHz': [tone(1000, 1), tone(1000, -1)], 'bass 50 Hz': [tone(50, 1), tone(50, 1)],
+  'square': [square(1), square(1)], 'opposite square': [square(1), square(-1)], noise: [noise(3), noise(9)],
+};
+out.peak = 0;
+for (const [name, input] of Object.entries(loud)) {
+  for (const present of Object.values(rooms)) for (const role of new Set(present)) {
+    const p = peak(...await play(input, mixFor(role, { roles: present })));
+    out.peak = Math.max(out.peak, p);
+    check(`no clipping: ${name}, ${role}`, p <= 1, p);
+  }
+}
+// How much of ordinary, loudly mastered music does the rounding touch at all?
+{
+  const top = peak(...music), hot = music.map(c => c.map(v => v / top));
+  out.hotMusicPeak = {};
+  for (const role of roles) out.hotMusicPeak[role] = +peak(...await play(hot, mixFor(role))).toFixed(3);
+}
+
+// 7. Changing roles while playing, also in the middle of a change: no step larger than the music's own.
+{
+  const slow = Float32Array.from({ length: RATE }, (_, i) => 0.6 * Math.sin(2 * Math.PI * 110 * i / RATE));
+  const step = c => { let m = 0; for (let i = 1; i < c.length; i++) m = Math.max(m, Math.abs(c[i] - c[i - 1])); return m; };
+  const [l] = await play([slow, slow], null, (ctx, node) => {
+    const order = ['left', 'rear-left', 'rear-right', 'center', 'all', 'sub', 'right', 'rear-left', 'all'];
+    order.forEach((role, i) => ctx.suspend(0.1 + i * 0.04).then(() => { node.set(mixFor(role)); ctx.resume(); }));
+  });
+  out.largestStep = { music: +step(slow).toFixed(4), whileChanging: +step(l).toFixed(4) };
+  check('no click', step(l) < step(slow) * 2, JSON.stringify(out.largestStep));
+  const end = l.subarray(RATE * 0.8), ref = slow.subarray(RATE * 0.8);
+  check('arrives', Math.abs(db(rms(end) / rms(ref))) < 0.05, db(rms(end) / rms(ref)));
+}
+
+window.done = { ok: failed.length === 0, failed, ...out };
+</script>

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Unison lab player</title>
+<p>The tab that gets captured: clicks on the left at known times, a steady tone on the right.</p>
+<script type="module">
+const ctx = new AudioContext({ sampleRate: 48000 });
+await new Promise(r => setTimeout(r, 1000));
+const SECONDS = 20, length = SECONDS * 48000;
+const buffer = new AudioBuffer({ length, numberOfChannels: 2, sampleRate: 48000 });
+const l = buffer.getChannelData(0), r = buffer.getChannelData(1);
+const clicks = [];
+for (let i = 11987; i < length; i += 23987) {
+  clicks.push(i);
+  for (let k = 0; k < 60; k++) l[i + k] = 0.8 * Math.exp(-k / 9) * Math.cos(k * .7);
+}
+for (let i = 0; i < length; i++) r[i] = 0.3 * Math.sin(2 * Math.PI * 400 * i / 48000); // fits the loop exactly
+const node = new AudioBufferSourceNode(ctx, { buffer, loop: true });
+node.connect(ctx.destination);
+const at = Math.ceil(ctx.currentTime * 48000 / 128 + 20) * 128 / 48000;
+node.start(at);
+// When click n of the loop was made, and when it would have been heard, in ms on the clock all pages share.
+window.report = () => {
+  const o = ctx.getOutputTimestamp();
+  const heard0 = performance.timeOrigin + o.performanceTime + (at - o.contextTime) * 1000;
+  return { at: performance.timeOrigin + performance.now(), clicks, seconds: SECONDS, heard0, made0: heard0 - (ctx.outputLatency + ctx.baseLatency) * 1000, lead: (ctx.outputLatency + ctx.baseLatency) * 1000 };
+};
+</script>

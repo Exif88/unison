@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cinema probe</title>
+<video id="v" muted playsinline style="width:320px"></video>
+<script type="module">
+// Finds out what Chrome's time stamps on captured pictures and sound mean. Driven by cinema-probe.mjs.
+import { now } from '../../js/time.js';
+const origin = performance.timeOrigin;
+
+const readerCode = `
+  const c = new OffscreenCanvas(640, 60), g = c.getContext('2d', { willReadFrequently: true });
+  onmessage = async ({ data: { readable, hold } }) => {
+    const r = readable.getReader(), held = [];
+    for (;;) {
+      const { value: f, done } = await r.read();
+      if (done) return;
+      const at = performance.timeOrigin + performance.now();
+      // Top strip: picture number; plus one spot of the scene for the flash.
+      g.drawImage(f, 0, 0, f.displayWidth, f.displayHeight / 9, 0, 0, 640, 40);
+      g.drawImage(f, f.displayWidth / 2, f.displayHeight * 0.8, 8, 8, 0, 44, 8, 8);
+      const p = g.getImageData(0, 0, 640, 60).data;
+      let n = 0;
+      for (let b = 0; b < 12; b++) if (p[(20 * 640 + Math.round((60 + b * 40) / 3)) * 4] > 128) n |= 1 << b;
+      postMessage({ ts: f.timestamp / 1000, at, n, flash: p[(47 * 640 + 3) * 4] > 160, w: f.codedWidth, h: f.codedHeight,
+        format: f.format, meta: f.metadata ? JSON.stringify(f.metadata()) : '' });
+      if (hold) { held.push(f); if (held.length > hold) held.shift().close(); } else f.close();
+    }
+  };`;
+
+const workletCode = `
+  registerProcessor('onset', class extends AudioWorkletProcessor {
+    process([i]) {
+      const c = i[0], t = currentTime * 1000;
+      let on = -1;
+      if (c) for (let k = 0; k < c.length; k++) if (Math.abs(c[k]) > 0.05) { on = k; break; }
+      this.port.postMessage([t, on, c ? c.length : 0]);
+      return true;
+    }
+  });`;
+
+window.probe = async ({ seconds = 12, hold = 0 } = {}) => {
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: { ideal: 60 }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    audio: { suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    systemAudio: 'include',
+  });
+  const [vt] = stream.getVideoTracks(), [at] = stream.getAudioTracks();
+  const out = { video: [], rvfc: [], audioData: [], worklet: [], settings: vt.getSettings(), audioSettings: at?.getSettings() };
+
+  const w = new Worker(URL.createObjectURL(new Blob([readerCode])));
+  w.onmessage = e => out.video.push(e.data);
+  const { readable } = new MediaStreamTrackProcessor({ track: vt });
+  w.postMessage({ readable, hold }, [readable]);
+
+  const v = document.getElementById('v');
+  v.srcObject = new MediaStream([vt.clone()]);
+  v.play();
+  const watch = () => v.requestVideoFrameCallback((t, m) => {
+    out.rvfc.push({ mediaTime: m.mediaTime * 1000, captureTime: m.captureTime && origin + m.captureTime, at: now(),
+      expected: origin + m.expectedDisplayTime });
+    watch();
+  });
+  watch();
+
+  // A picture we make ourselves at a known moment, sent through the same kind of track: where is the stamps' zero?
+  out.own = [];
+  (async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const g = c.getContext('2d');
+    const [ct] = c.captureStream(0).getVideoTracks();
+    const cr = new MediaStreamTrackProcessor({ track: ct }).readable.getReader();
+    for (let i = 0; i < 12; i++) {
+      g.fillStyle = i & 1 ? '#fff' : '#000'; g.fillRect(0, 0, 16, 16);
+      const before = now(); ct.requestFrame(); const after = now();
+      const { value: f } = await cr.read();
+      out.own.push([before - f.timestamp / 1000, after - before, now() - before]);
+      f.close();
+      await new Promise(r => setTimeout(r, 80));
+    }
+    ct.stop();
+  })();
+
+  const ar = new MediaStreamTrackProcessor({ track: at.clone() }).readable.getReader();
+  let last = -1e9;
+  (async () => {
+    for (;;) {
+      const { value: d, done } = await ar.read();
+      if (done) return;
+      const buf = new Float32Array(d.numberOfFrames);
+      d.copyTo(buf, { planeIndex: 0, format: 'f32-planar' });
+      out.adCount = (out.adCount || 0) + 1; out.adPeak = Math.max(out.adPeak || 0, ...buf.map(Math.abs)); const k = buf.findIndex(x => Math.abs(x) > 0.05);
+      const t = d.timestamp / 1000 + k / d.sampleRate * 1000;
+      if (k >= 0) { if (t - last > 200) out.audioData.push({ ts: t, base: d.timestamp / 1000, at: now(), frames: d.numberOfFrames }); last = t; }
+      d.close();
+    }
+  })();
+
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletCode], { type: 'text/javascript' })));
+  const node = new AudioWorkletNode(ctx, 'onset');
+  const src = ctx.createMediaStreamSource(new MediaStream([at]));
+  src.connect(node).connect(ctx.destination);
+  let env = Infinity, lastOn = -1e9;
+  node.port.onmessage = ({ data: [t, on] }) => {
+    const n = now();
+    env = Math.min(env, n - t);
+    if (on >= 0) { const o = t + on / 48; if (o - lastOn > 200) out.worklet.push(o); lastOn = o; }
+  };
+  await new Promise(r => setTimeout(r, seconds * 1000));
+  out.env = env; out.debug = { vis: document.visibilityState, ctx: ctx.state, vw: v.videoWidth, paused: v.paused, rs: v.readyState, rvfc: out.rvfc.length, n: out.adCount, peak: out.adPeak, ad: out.audioData.length, wl: out.worklet.length };
+  out.origin = origin;
+  out.ctx = { base: ctx.baseLatency, out: ctx.outputLatency };
+  stream.getTracks().forEach(t => t.stop());
+  return out;
+};
+window.ready = true;
+</script>

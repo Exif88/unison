@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room map</title>
+<link rel="stylesheet" href="../../css/base.css">
+<link rel="stylesheet" href="../../css/room.css">
+<style>
+  /* ?size=1000x700 fixes the box, otherwise it fills the window */
+  body { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; align-items: center; }
+  nav[hidden] { display: none; }
+  nav .btn { min-height: 34px; padding: 0 12px; }
+  #box { min: 0; margin: 0 14px 14px; }
+  body.bare { display: block; padding: 0; }
+  body.bare #box { margin: 0; }
+</style>
+</head>
+<body>
+<nav></nav>
+<div id="box"></div>
+<script type="module">
+// The room map with the mock session. In the address: n=1..9, layout=surround, size=320x320, bare (no buttons),
+// states=ok,late,away…, stack (all on one spot), quiet, drag=<device>:<x>:<y> (held there), pick=<device>.
+import { mockHostSession } from '../../js/session/mock.js';
+import { createRoomMap, freeSpot } from '../../js/ui/room-map.js';
+import { roleForPosition } from '../../js/audio/mix.js';
+import { COLORS } from '../../js/config.js';
+
+const q = new URLSearchParams(location.search);
+const session = mockHostSession({ devices: 6 });
+const extra = [['Lena’s iPad Pro with a long name', 'tablet'], ['Studio Mac', 'desktop'], ['Kitchen phone', 'phone']];
+
+function set(count) {
+  const states = q.get('states')?.split(',');
+  const devices = [];
+  for (let i = 0; i < count; i++) {
+    const d = session.state.devices.find(s => s.id === 'd' + i) || mockDevices[i];
+    devices.push({ ...d, role: roleForPosition(d), ...(q.has('stack') ? { x: 0.3, y: 0.3 } : {}), state: states ? states[i % states.length] : i > 5 ? 'ok' : d.state });
+  }
+  session.mockSet({ devices });
+}
+const mockDevices = [...session.state.devices];
+for (const [name, kind] of extra) {
+  const i = mockDevices.length;
+  mockDevices.push({ ...mockDevices[1], id: 'd' + i, name, kind, color: COLORS[i].hex, colorId: COLORS[i].id, state: 'ok', ...freeSpot(mockDevices) });
+}
+
+const log = window.log = [];
+let selected = q.get('pick');
+const map = createRoomMap(document.getElementById('box'), {
+  levels: q.has('quiet') ? () => ({ rms: 0, peak: 0, low: 0 }) : session.levels,
+  onmove(id, pos) { log.push(['move', id, pos]); place(id, pos); },
+  onrole(id, role) { log.push(['role', id, role]); session.setDevice(id, { role }); },
+  onselect(id) { log.push(['select', id]); selected = id; draw(); },
+});
+const place = (id, pos) => { // like the real session
+  const bass = session.state.devices.find(d => d.id === id).role === 'sub';
+  session.setDevice(id, { ...pos, role: bass ? 'sub' : roleForPosition(pos) });
+};
+const draw = () => map.update(session.state.devices, { layout: session.state.layout, selected });
+
+if (q.has('size')) {
+  const [w, h] = q.get('size').split('x');
+  Object.assign(document.getElementById('box').style, { width: w + 'px', height: h + 'px' });
+}
+set(+(q.get('n') || 5));
+session.setLayout(q.get('layout') || 'party');
+session.subscribe(draw);
+
+const nav = document.querySelector('nav');
+nav.hidden = q.has('bare');
+document.body.classList.toggle('bare', q.has('bare'));
+const button = (text, fn) => {
+  const b = Object.assign(document.createElement('button'), { className: 'btn', textContent: text });
+  b.addEventListener('click', fn);
+  nav.append(b);
+};
+button('Party', () => session.setLayout('party'));
+button('Surround', () => session.setLayout('surround'));
+for (const n of [1, 3, 6, 9]) button(n + (n > 1 ? ' devices' : ' device'), () => set(n));
+button('All in step', () => session.mockSet({ devices: session.state.devices.map(d => ({ ...d, state: 'ok' })) }));
+button('Getting into step', () => session.mockSet({ devices: session.state.devices.map((d, i) => ({ ...d, state: i % 2 ? 'syncing' : d.state })) }));
+
+// A finger that stays down, for pictures
+if (q.has('drag')) {
+  const [id, x, y] = q.get('drag').split(':');
+  setTimeout(() => {
+    const box = document.querySelector('.room').getBoundingClientRect();
+    const dev = [...document.querySelectorAll('.room-device')][+id], r = dev.getBoundingClientRect();
+    dev.setPointerCapture = () => {};
+    const at = (type, px, py) => dev.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX: px, clientY: py, bubbles: true }));
+    at('pointerdown', r.x + r.width / 2, r.y + r.height / 2);
+    at('pointermove', r.x + r.width / 2 + 9, r.y);
+    at('pointermove', box.x + x * box.width, box.y + y * box.height);
+  }, 700);
+}
+Object.assign(window, { session, map, set, freeSpot });
+</script>
+</body>
+</html>
