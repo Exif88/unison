@@ -4,6 +4,8 @@ import { DELAY } from '../config.js';
 import { deviceShape, h, hide, icon, put } from './bits.js';
 import { mountTooltips } from './tooltip.js';
 
+const HEARD = 0.0005;     // louder than this on a device = something comes out of it
+const BAR_STEP = 11, BAR_GAP = 5; // px, in the strip
 const FRAME_MS = 32;      // the lights and the level are drawn about 30 times a second
 const SPEAK_MS = 1600;    // how long a button says "Copied"
 const OFFLINE_MS = 4000;  // finding the meeting point at the start takes a moment, that is no news
@@ -125,12 +127,15 @@ export function mountHost(root, session, { goHome }) {
   const change = h('button', { class: 'btn', type: 'button', onclick: () => { choosing = !choosing; render(); if (choosing) firstPick()?.focus(); } }, 'Change');
   const stop = h('button', { class: 'btn', type: 'button', onclick: () => { choosing = false; session.stopSource(); } }, 'Stop');
   const buttons = h('div', { class: 'hv-does' }, watch, change, stop);
-  const meter = h('i');
+  const flow = h('b');
+  const flowSub = h('small');
+  const strip = h('canvas');
+  const pen = strip.getContext('2d');
   const head = h('header', { class: 'hv-head' },
     leave,
     h('div', { class: 'hv-now' }, title, sub, transport),
     h('div', { class: 'hv-side' }, inputPick, buttons),
-    h('div', { class: 'hv-meter', 'aria-hidden': 'true' }, meter));
+    h('div', { class: 'hv-flow' }, h('p', { 'aria-live': 'polite' }, flow, flowSub), strip));
 
   // Position of a file between two states: the engine need not report every second for the clock to move.
   let place = { raw: null, base: 0, t: 0 };
@@ -153,7 +158,7 @@ export function mountHost(root, session, { goHome }) {
 
   function aboutSource(s) {
     if (s.kind === 'tab' && s.localMuted) return 'The tab itself is silent. You hear it from here, in sync.';
-    if (s.kind === 'tab') return 'Turn this computer’s own sound off: it plays the original, too early.';
+    if (s.kind === 'tab') return 'This computer plays the original, a moment before the others. Turn its volume to zero.';
     if (s.kind === 'mic') return 'Straight from the input. If it howls, move the microphone away from the devices.';
     if (s.kind === 'test') return 'One knock from everybody at once. If it stutters, somebody is off.';
     return 'Your own file.';
@@ -165,8 +170,11 @@ export function mountHost(root, session, { goHome }) {
       put(title, s ? s.controls?.title || s.title : 'What should everyone hear?');
       head.classList.toggle('ask', !s);
       const quiet = state.phase === 'paused' && !s?.controls;
-      put(sub, !s ? '' : quiet ? 'Connected, but quiet at the moment. Press play over there.' : aboutSource(s));
+      put(sub, !s ? '' : !quiet ? aboutSource(s)
+        : s.surface === 'monitor' ? 'Press play. If it plays in a Chrome tab, press Change and pick that tab: Chrome leaves its own tabs out here.'
+          : 'Press play over there.');
     }
+    drawFlow();
     const c = s?.controls;
     hide(transport, !c);
     hide(sub, !s || c);
@@ -187,6 +195,46 @@ export function mountHost(root, session, { goHome }) {
     hide(stop, !s);
     put(change, choosing ? 'Keep this' : 'Change');
     if (changed('inputs', s?.kind)) listInputs(s?.kind === 'mic');
+  }
+
+  // Does it arrive here, does it go out, and does it come out over there? The last one is what the devices themselves say.
+  function drawFlow() {
+    const { source, phase, devices: all, tuning: t } = state;
+    const to = all.filter(d => !d.self && ['ok', 'late', 'syncing'].includes(d.state));
+    const plays = to.filter(d => d.level > HEARD).length;
+    if (!changed('flow', !!source, phase, to.length, plays, !!t && t.step !== 'done' && t.step !== 'failed')) return;
+    const [big, small] = seen.flow[4] ? ['Quiet for the tuning', 'The music goes on after it']
+      : phase !== 'live' ? ['No sound comes in', 'So nothing goes out']
+        : !to.length ? ['Sound comes in', 'Nobody is attached yet']
+          : [`Sending to ${to.length} ${to.length === 1 ? 'device' : 'devices'}`,
+            plays === to.length ? (plays === 1 ? 'It comes out there' : 'It comes out on all of them')
+              : plays ? `It comes out on ${plays} of them` : 'Nothing comes out there yet'];
+    put(flow, big);
+    put(flowSub, small);
+    head.classList.toggle('flowing', phase === 'live');
+  }
+
+  // The outgoing sound from bass to treble, on the line under the title.
+  let bars = new Float32Array(0);
+  function drawStrip(isLive) {
+    const { clientWidth: w, clientHeight: tall } = strip;
+    if (!w) return;
+    const ratio = devicePixelRatio;
+    if (strip.width !== Math.round(w * ratio) || strip.height !== Math.round(tall * ratio)) {
+      strip.width = Math.round(w * ratio);
+      strip.height = Math.round(tall * ratio);
+    }
+    const n = Math.max(12, Math.floor((w + BAR_GAP) / BAR_STEP));
+    if (bars.length !== n) bars = new Float32Array(n);
+    if (isLive) session.bands(bars); else bars.fill(0);
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, w, tall);
+    const step = (w + BAR_GAP) / n;
+    pen.fillStyle = isLive ? '#EFEDE8' : '#3C4148';
+    for (let i = 0; i < n; i++) {
+      const high = 2 + bars[i] * (tall - 2);
+      pen.fillRect(i * step, tall - high, step - BAR_GAP, high);
+    }
   }
 
   // A record player hangs on another input than the built-in microphone. Names exist only once the microphone is allowed.
@@ -485,7 +533,7 @@ export function mountHost(root, session, { goHome }) {
     render();
   }
 
-  const about = d => (d.self ? 'This device' : STATES[d.state]);
+  const about = d => (d.original ? 'Plays the original' : d.muted && d.state === 'ok' ? 'Muted' : d.self ? 'This device' : STATES[d.state]);
 
   function makeRow(id) {
     let d = null;             // as last drawn; what a click builds on is now()
@@ -500,7 +548,8 @@ export function mountHost(root, session, { goHome }) {
     const light = shape.firstChild;
     const find = h('button', { class: 'hv-find', type: 'button', onclick: flash }, shape);
     const name = h('button', { class: 'hv-name', type: 'button', 'data-tip': 'Rename', onclick: rename });
-    const words = h('span', { class: 'hv-state' });
+    const words = h('span');
+    const ears = h('span', { class: 'hv-ears', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'));
     const role = h('select', { class: 'hv-select', onchange: () => session.setDevice(id, { role: role.value }) },
       ROLES.map(([value, label]) => h('option', { value }, label)));
     const mute = h('button', { class: 'hv-round', type: 'button', onclick: () => session.setDevice(id, { muted: !now().muted }) });
@@ -511,7 +560,7 @@ export function mountHost(root, session, { goHome }) {
     const off = h('span', { class: 'c-ms num' });
     const more = h('button', { class: 'hv-round hv-more', type: 'button', 'aria-expanded': 'false', onclick() { opened = opened === id ? null : id; render(); } }, icon('down', 22));
     const line = h('div', { class: 'hv-row' }, find,
-      h('div', { class: 'c-name' }, name, words),
+      h('div', { class: 'c-name' }, name, h('span', { class: 'hv-state' }, ears, words)),
       h('div', { class: 'c-role' }, role), h('div', { class: 'c-vol' }, mute, volume), off, more);
     const el = h('li', { onclick(e) { if (!e.target.closest('button, input, select, .hv-details')) select(id); } }, line);
 
@@ -604,12 +653,14 @@ export function mountHost(root, session, { goHome }) {
           role.setAttribute('aria-label', `What ${d.name} plays`);
           more.setAttribute('aria-label', `Details of ${d.name}`);
         }
-        if (was?.state !== d.state) {
-          el.dataset.state = d.state;
-          put(words, result || about(d));
-        }
-        if (was?.muted !== d.muted) {
-          el.classList.toggle('muted', d.muted);
+        if (was?.state !== d.state) el.dataset.state = d.state;
+        if (about(d) !== (was && about(was))) put(words, result || about(d));
+        // Only what really sounds moves: here what this page plays, over there what the device reports.
+        el.classList.toggle('sounds', d.self ? !d.muted || d.original : d.level > HEARD);
+        if (was?.muted !== d.muted || was?.original !== d.original) {
+          el.classList.toggle('muted', d.muted && !d.original);
+          el.classList.toggle('original', !!d.original);
+          if (d.original) mute.dataset.tip = 'Off, because this computer already plays the original'; else delete mute.dataset.tip;
           mute.replaceChildren(icon(d.muted ? 'mute' : 'sound', 20));
           mute.setAttribute('aria-pressed', d.muted);
         }
@@ -690,6 +741,7 @@ export function mountHost(root, session, { goHome }) {
     drawTuning();
     drawDevices();
     if (!raf && awake()) raf = requestAnimationFrame(frame);
+    else if (!awake() && state.source) drawStrip(false);
   }
 
   // Many small state changes a second, one drawing per frame at most, and none at all while the page is hidden.
@@ -702,6 +754,7 @@ export function mountHost(root, session, { goHome }) {
   // The lights breathe with the sound. A device that is not in time shows it: its light comes late.
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const heardLow = new Float32Array(32);
+  const few = new Float32Array(4); // for the small bars in the rows
   const LAG = { ok: 0, syncing: 13, late: 7 };
   let beat = 0;
   let raf = 0;
@@ -714,20 +767,24 @@ export function mountHost(root, session, { goHome }) {
     raf = requestAnimationFrame(frame);
     if (t - last < FRAME_MS - 4) return;
     last = t;
-    const { rms, low } = session.levels();
-    meter.style.transform = `scaleX(${Math.min(1, rms * 1.6).toFixed(3)})`;
+    const { low } = session.levels();
+    drawStrip(true);
+    session.bands(few);
+    for (let i = 0; i < few.length; i++) list.style.setProperty(`--e${i}`, (.12 + .88 * few[i]).toFixed(2));
     drawPosition();
     if (calm.matches) return;
     heardLow[beat = (beat + 1) % heardLow.length] = low;
     for (const row of rows.values()) {
-      const { state: is, muted } = row.device;
+      const { state: is } = row.device;
+      const muted = row.device.muted && !row.device.original;
       const lag = LAG[is];
       const glow = lag === undefined || muted ? 1 : .45 + .55 * heardLow[(beat - lag + heardLow.length) % heardLow.length];
       if (row.glow !== glow) row.light.style.opacity = (row.glow = glow).toFixed(2);
     }
   }
   function rest() {
-    meter.style.transform = 'scaleX(0)';
+    drawStrip(false);
+    for (let i = 0; i < few.length; i++) list.style.setProperty(`--e${i}`, .12);
     for (const row of rows.values()) row.light.style.opacity = row.glow = 1;
   }
 

@@ -42,7 +42,7 @@ export function createSatSession({ room }) {
   };
   let engine = null, signal = null, link = null, linkState = 'closed', live = false, stats = {}, attaching = null;
   let awake = null, stopReturn = null, reports = 0, lostBefore = 0, over = null;
-  let tuned = !!saved.tuned, path = 'unknown', bytes = 0;
+  let tuned = !!saved.tuned, path = 'unknown', bytes = 0, loudest = 0;
 
   // One place decides what the person sees, from everything that is known.
   function judge() {
@@ -67,9 +67,10 @@ export function createSatSession({ room }) {
       t: 'stats', errorMs: round(stats.errorMs), rtt: round(c.rtt), jitter: round(c.jitter), bufferMs: round(stats.bufferMs),
       outLatencyMs: round(stats.outLatencyMs), needMs: round(stats.needMs), lost: stats.lost || 0,
       playing: stats.state === 'playing', starved: (stats.lost || 0) - lostBefore > 20, clockReady: engine.clock.ready,
-      waiting: engine.ctx.state !== 'running',
+      waiting: engine.ctx.state !== 'running', level: Math.round(loudest * 1e4) / 1e4,
     });
     lostBefore = stats.lost || 0;
+    loudest = 0;
   }
 
   async function build() {
@@ -83,7 +84,7 @@ export function createSatSession({ room }) {
     await player.init();
     player.gain = store.state.gain;
     player.trim = store.state.trim;
-    player.onlevel = l => levels.put(l);
+    player.onlevel = l => { levels.put(l); loudest = Math.max(loudest, l.rms); };
     player.onstats = s => {
       stats = s;
       const c = clock.stats || {};

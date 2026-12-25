@@ -144,7 +144,7 @@
 .hv-seg input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
 
 /* ------------------------------------------------------------------ host: what plays */
-.hv-head { position: relative; grid-template-columns: var(--left) minmax(0, 1fr) auto; align-items: center; min-height: 96px; padding: 8px 0; margin-bottom: clamp(18px, 2.8vh, 32px); }
+.hv-head { position: relative; grid-template-columns: var(--left) minmax(0, 1fr) auto; align-items: center; min-height: 96px; padding: 12px 0 0; margin-bottom: clamp(16px, 2.4vh, 28px); }
 .hv-mark {
   justify-self: start; padding: 6px 0; border: 0; background: none;
   font-size: 22px; font-weight: 680; letter-spacing: -.03em;
@@ -159,9 +159,17 @@
 .hv-transport { display: flex; align-items: center; gap: 4px; margin-left: -8px; }
 .hv-transport input { flex: 1; min-width: 60px; margin: 0 10px; }
 .hv-transport .num { color: var(--text-2); font-size: 14px; }
-/* The line under the title is the level: it grows with the sound. */
-.hv-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--line); }
-.hv-meter i { display: block; height: 100%; background: var(--text); transform: scaleX(0); transform-origin: left; will-change: transform; }
+/* On the line under the title: is sound going out, and what does it look like. */
+.hv-flow {
+  grid-column: 1 / -1; display: grid; grid-template-columns: var(--left) minmax(0, 1fr); column-gap: var(--gap); align-items: end;
+  margin-top: 10px; border-bottom: 1px solid var(--line-strong);
+}
+.hv-flow p { padding-bottom: 7px; line-height: 1.25; color: var(--text-2); }
+.hv-flow b { display: block; font-weight: 600; }
+.hv-flow small { display: block; font-size: 14px; }
+.flowing .hv-flow b { color: var(--text); }
+.hv-flow canvas { display: block; width: 100%; height: 44px; }
+.hv-head.ask .hv-flow { height: 0; margin: 0; overflow: hidden; }
 
 /* ------------------------------------------------------------------ host: attach and delay */
 .hv-left { display: flex; flex-direction: column; justify-content: space-between; gap: 20px; min-height: 0; }
@@ -260,7 +268,15 @@
 .hv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hv-name:hover { background: var(--raised); }
 .hv-rename { width: calc(100% + 6px); background: var(--raised); outline: 1px solid var(--device); }
-.hv-state { display: block; color: var(--text-2); font-size: 14px; line-height: 1.25; }
+.hv-state { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 14px; line-height: 1.25; }
+.hv-state > span:last-child { min-width: 0; }
+/* Four small bars: they move only where sound really comes out. */
+.hv-ears { flex: none; display: flex; align-items: flex-end; gap: 2px; width: 18px; height: 12px; }
+.hv-ears i { flex: 1; height: 100%; border-radius: 1px; background: var(--line-strong); transform: scaleY(.12); transform-origin: bottom; }
+.sounds .hv-ears i { background: var(--device); transform: scaleY(var(--e0, .12)); }
+.sounds .hv-ears i:nth-child(2) { transform: scaleY(var(--e1, .12)); }
+.sounds .hv-ears i:nth-child(3) { transform: scaleY(var(--e2, .12)); }
+.sounds .hv-ears i:nth-child(4) { transform: scaleY(var(--e3, .12)); }
 .hv-more { transition: transform .2s var(--ease); }
 .open .hv-more { transform: rotate(180deg); }
 
@@ -274,6 +290,7 @@
 .muted .shape { opacity: .35; }
 .muted .c-vol input { opacity: .4; }
 .muted .c-vol .hv-round { color: var(--text); }
+.original .c-vol { opacity: .45; }
 
 .hv-details { padding: 4px 0 18px 54px; }
 .hv-details dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; margin: 0 0 16px; }
@@ -295,7 +312,10 @@
 
 /* ------------------------------------------------------------------ narrower */
 @media (max-height: 760px) and (min-width: 1000px) {
-  .hv-head { min-height: 80px; margin-bottom: 18px; }
+  .hv-head { min-height: 80px; padding-top: 6px; margin-bottom: 14px; }
+  .hv-flow { margin-top: 4px; }
+  .hv-flow p { padding-bottom: 4px; }
+  .hv-flow canvas { height: 36px; }
   .hv-list .hv-row { min-height: 58px; }
   .hv-how { font-size: 14px; }
   .hv-count { margin-bottom: 8px; }
@@ -338,6 +358,7 @@
   .hv-head { display: block; padding: 14px 0 16px; margin-bottom: 22px; }
   .hv-now { padding: 6px 0 0; }
   .hv-title { font-size: 26px; }
+  .hv-flow { display: block; margin-top: 16px; }
   .hv-side { padding: 12px 0 0; flex-wrap: wrap; }
   .hv-main { display: flex; flex-direction: column; gap: 34px; }
   .hv-left { display: contents; }

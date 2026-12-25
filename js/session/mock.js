@@ -20,6 +20,8 @@
 //                                                              // come back; waiting = needs a tap on that device
 //     role: 'all'|'left'|'right'|'center'|'rear-left'|'rear-right'|'sub', x: -1..1, y: -1..1,
 //     gain: 0..1, muted, trim: ms, tuned: boolean,
+//     level: 0..1, how loud it really was on that device in the last second (after its mute; 0 = nothing came out),
+//     original: boolean, only the host: it plays the source itself (a whole computer), so our copy is off here,
 //     errorMs, rtt, jitter, bufferMs, outLatencyMs, needMs, lost, codec: 'opus'|'pcm',
 //     path: 'direct' (same network) | 'internet' (straight, over the internet) | 'relay' (through our own relay) }
 //
@@ -48,6 +50,7 @@
 //   detach()   setGain(0..1)   setMuted(bool)   setTrim(ms)   setName(name)
 //
 // Both also have levels(): { rms, peak, low } for the present moment, meant for requestAnimationFrame (not in state).
+// HOST also bands(out: Float32Array) → out: the outgoing sound from bass to treble, 0..1 each, as many as out has places.
 import { COLORS } from '../config.js';
 import { roleForPosition } from '../audio/mix.js';
 
@@ -70,6 +73,16 @@ function levels() {
   return { rms: 0.18 + 0.3 * kick + 0.12 * swell, peak: 0.35 + 0.5 * kick, low: kick };
 }
 
+function bands(out) {
+  const t = performance.now() / 1000, { low } = levels();
+  for (let i = 0; i < out.length; i++) {
+    const x = i / out.length;
+    const tune = 0.5 + 0.5 * Math.sin(t * (2 + 5 * x) + x * 40) * Math.sin(t * 1.3 + x * 9);
+    out[i] = Math.max(0, Math.min(1, 0.75 * low * Math.exp(-x * 7) + (0.62 - 0.4 * x) * tune + 0.1 * low));
+  }
+  return out;
+}
+
 const seat = [[0, -0.75], [-0.7, -0.55], [0.72, -0.5], [-0.68, 0.62], [0.7, 0.66], [0, 0.85]];
 const people = [
   ['Notebook', 'laptop', 'ok'], ['Mia’s iPhone', 'phone', 'ok'], ['Pixel 9', 'phone', 'ok'],
@@ -80,7 +93,8 @@ export function mockHostSession({ devices = 5, live = true } = {}) {
   const make = (i) => ({
     id: 'd' + i, self: i === 0, name: people[i][0], kind: people[i][1], state: people[i][2],
     color: COLORS[i].hex, colorId: COLORS[i].id, role: roleForPosition({ x: seat[i][0], y: seat[i][1] }), x: seat[i][0], y: seat[i][1],
-    gain: 0.8, muted: false, trim: i === 3 ? -140 : 0, tuned: i > 0 && i < 4,
+    gain: 0.8, muted: false, trim: i === 3 ? -140 : 0, tuned: i > 0 && i < 4, original: false,
+    level: ['ok', 'late'].includes(people[i][2]) && i ? 0.2 : 0,
     errorMs: 0.3 * i, rtt: i ? 3 + i : 0, jitter: 1.2, bufferMs: 280, outLatencyMs: i === 3 ? 180 : 24,
     needMs: i === 3 ? 390 : 55, lost: 0, codec: 'opus', path: 'direct',
   });
@@ -99,7 +113,7 @@ export function mockHostSession({ devices = 5, live = true } = {}) {
   }), 1000);
   let run = 0;
   return {
-    get state() { return s.state; }, subscribe: s.subscribe, levels,
+    get state() { return s.state; }, subscribe: s.subscribe, levels, bands,
     async start() {},
     async chooseSource(kind, o = {}) {
       const title = kind === 'tab' ? 'Spotify – Web Player' : kind === 'file' ? (o.files?.[0]?.name || 'Song.mp3')

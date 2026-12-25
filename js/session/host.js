@@ -4,7 +4,7 @@
 // Nothing about the sound hangs on a timer here: this page usually sits behind the tab with the music.
 import { COLORS, OWN_RELAY, RATE, VERSION, newCode, isCode } from '../config.js';
 import { now } from '../time.js';
-import { createStore, createLevels, remember, newId } from './store.js';
+import { createStore, remember, newId } from './store.js';
 import { DelayKeeper, roomNeed } from './delay.js';
 import { packSamples } from './samples.js';
 import { openSignal } from '../net/signal.js';
@@ -12,6 +12,7 @@ import { HostHub } from '../net/link.js';
 import { Clock } from '../sync/clock.js';
 import { createSource } from '../audio/source.js';
 import { Encoder } from '../audio/encoder.js';
+import { Listener } from '../audio/listener.js';
 import { Player } from '../audio/player.js';
 import { audibleRoles, createMixNode, mixFor, roleForPosition } from '../audio/mix.js';
 import { deviceKind, suggestName, unlockAudio, playThroughSilentSwitch, keepAwake } from '../ui/platform.js';
@@ -19,6 +20,7 @@ import { freeSpot } from '../ui/room-map.js';
 
 const AWAY_KEEP = 10 * 60_000; // a phone that left keeps its place this long
 const SILENT_AFTER = 1500;
+const SILENCE = { rms: 0, peak: 0, low: 0 };
 const BITRATE = { near: 160_000, far: 96_000 }; // mobile data costs money, and uplinks are thin
 
 export function createHostSession() {
@@ -36,7 +38,7 @@ export function createHostSession() {
   const self = {
     id: selfId, self: true, name: remember.get('name') || suggestName(), kind: deviceKind(), state: 'ok',
     color: COLORS[0].hex, colorId: COLORS[0].id, role: place.role || roleForPosition(place), x: place.x, y: place.y, gain: 1, muted: false,
-    trim: remember.get('trim') || 0, tuned: false, errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
+    trim: remember.get('trim') || 0, tuned: false, original: false, level: 0, errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
     codec: 'pcm', path: 'direct',
   };
   const media = navigator.mediaDevices;
@@ -46,11 +48,10 @@ export function createHostSession() {
     delay: { mode: 'auto', ms: 350, needMs: 0 }, layout: 'party', devices: [self], tuning: null, error: null,
     can: { tab: !!media?.getDisplayMedia, tabMute: !!supported.suppressLocalAudioPlayback, mic: !!media?.getUserMedia },
   });
-  const levels = createLevels();
   const keeper = new DelayKeeper();
   const peers = new Map();   // id → { link, codec }
   let engine = null, starting = null, source = null, signal = null, hub = null;
-  let tuneAbort = null, silentSince = 0, awake = null, mutedForSource = false, mixed = '';
+  let tuneAbort = null, silentSince = 0, awake = null, mutedBefore = false, mixed = '';
 
   const device = id => store.state.devices.find(d => d.id === id);
   function patch(id, p) {
@@ -78,13 +79,14 @@ export function createHostSession() {
       await Promise.all([player.init(), encoder.init()]);
       const me = device(selfId);
       Object.assign(player, { trim: me.trim, gain: me.gain, muted: me.muted });
-      player.onlevel = l => levels.put(l);
       player.onstats = s => {
         patch(selfId, { errorMs: s.errorMs, bufferMs: s.bufferMs, outLatencyMs: s.outLatencyMs, needMs: s.needMs, lost: s.lost });
         steer();
       };
       encoder.onpacket = send;
-      engine = { ctx, clock, player, encoder, mixNode, now, delayNow: () => keeper.ms, get source() { return source; } };
+      const listener = new Listener(ctx);
+      listener.delay = keeper.ms;
+      engine = { ctx, clock, player, encoder, listener, mixNode, now, delayNow: () => keeper.ms, get source() { return source; } };
       player.delay = hub.delay = keeper.ms;
       applyMixes(true);
       wantFormats();
@@ -130,7 +132,7 @@ export function createHostSession() {
       store.set({ delay: { mode: keeper.mode, ms, needMs: Math.round(need) } });
     }
     if (engine && engine.player.delay !== ms) {
-      engine.player.delay = hub.delay = ms;
+      engine.player.delay = engine.listener.delay = hub.delay = ms;
       broadcast({ t: 'set', delay: ms });
     }
   }
@@ -144,17 +146,23 @@ export function createHostSession() {
       source = next;
       silentSince = 0;
       engine.encoder.setInput(source.node);
+      engine.listener.setInput(source.node);
       store.set({ phase: 'live', source: describe(source) });
       source.oncontrols = () => { if (source === next) store.set({ source: describe(next) }); };
       awake ||= keepAwake();
-      // A whole computer cannot be silenced from here, so playing along would be a second, late copy of the music.
-      const isDouble = !!source.surface && !source.localMuted;
-      if (isDouble !== mutedForSource && isDouble !== device(selfId).muted) setDevice(selfId, { muted: isDouble });
-      mutedForSource = isDouble;
+      playsOriginal(!!source.surface && !source.localMuted);
       broadcast({ t: 'set', live: true });
     } catch (e) {
       fail(e);
     }
+  }
+  // A whole computer cannot be silenced from here: it plays the original, and playing along would be a second, late copy.
+  // `original` says so, because "muted" would sound as if nothing was sent.
+  function playsOriginal(is) {
+    const me = device(selfId);
+    if (is === me.original) return;
+    if (is) mutedBefore = me.muted;
+    setDevice(selfId, { muted: is || mutedBefore, original: is });
   }
   const describe = s => ({
     kind: s.kind, title: s.title, surface: s.surface || null, localMuted: !!s.localMuted,
@@ -165,6 +173,8 @@ export function createHostSession() {
     source?.stop();
     source = null;
     engine?.encoder.setInput(null);
+    engine?.listener.setInput(null);
+    playsOriginal(false);
     store.set({ phase: 'idle', source: null });
     broadcast({ t: 'set', live: false });
   }
@@ -208,7 +218,7 @@ export function createHostSession() {
     const d = {
       id: link.id, self: false, name: seat.name || m.name || 'Device', kind: m.kind || 'phone', state: 'syncing',
       color: c.hex, colorId: c.id, x, y, role: seat.role || roleForPosition({ x, y }),
-      gain: m.gain ?? 1, muted: !!m.muted, trim: m.trim || 0, tuned: !!m.tuned,
+      gain: m.gain ?? 1, muted: !!m.muted, trim: m.trim || 0, tuned: !!m.tuned, original: false, level: 0,
       errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
       codec: m.opus && opusOk !== false ? 'opus' : 'pcm', path: link.path,
     };
@@ -231,8 +241,8 @@ export function createHostSession() {
     if (peers.get(link.id)?.link !== link) return;
     if (m.t === 'stats') {
       const d = device(link.id);
-      const { errorMs, rtt, jitter, bufferMs, outLatencyMs, needMs, lost } = m;
-      patch(link.id, { errorMs, rtt, jitter, bufferMs, outLatencyMs, needMs, lost, path: link.path, state: judge(m) });
+      const { errorMs, rtt, jitter, bufferMs, outLatencyMs, needMs, lost, level = 0 } = m;
+      patch(link.id, { errorMs, rtt, jitter, bufferMs, outLatencyMs, needMs, lost, level, path: link.path, state: judge(m) });
       if (link.path !== d.path) wantFormats();
       applyMixes();
     } else if (m.t === 'mine') { // changed on the device itself
@@ -353,7 +363,8 @@ export function createHostSession() {
   return {
     get state() { return store.state; },
     subscribe: store.subscribe,
-    levels: levels.read,
+    levels: () => engine?.listener.levels() || SILENCE,
+    bands: out => engine ? engine.listener.bands(out) : out.fill(0),
     get engine() { return engine; },
     start, chooseSource, stopSource, setDevice, tune,
     setDelay(mode, ms) {

@@ -281,7 +281,7 @@ export function createRoomMap(el, handlers = {}) {
       if (was.color !== d.color) n.el.style.setProperty('--device', d.color);
       if (was.kind !== d.kind) n.disc.innerHTML = glyph(d.kind);
       n.el.dataset.state = d.state;
-      n.el.toggleAttribute('data-muted', !!d.muted);
+      n.el.toggleAttribute('data-muted', !!d.muted && !d.original);
       n.el.toggleAttribute('data-selected', d.id === selected);
       if (drag?.node === n) continue; // the finger knows better
       const pos = placed(d) ? { x: clamp(d.x, -1, 1), y: clamp(d.y, -1, 1) } : null;
@@ -306,7 +306,7 @@ export function createRoomMap(el, handlers = {}) {
       const { d } = n;
       n.zones = roleZones(n.role, { roles });
       n.words = roleName(n.role, { roles });
-      const status = d.muted && ['ok', 'late', 'syncing'].includes(d.state) ? 'Muted' : STATUS[d.state];
+      const status = d.original ? 'Plays the original' : d.muted && ['ok', 'late', 'syncing'].includes(d.state) ? 'Muted' : STATUS[d.state];
       const surround = layout === 'surround';
       const what = surround && inHand(n) ? n.words : status || (surround ? n.words : '');
       if (n.name.textContent !== d.name) { n.name.textContent = d.name; changed = true; n.tagSize = null; }
@@ -476,7 +476,7 @@ export function createRoomMap(el, handlers = {}) {
     for (const n of nodes.values()) {
       const far = Math.hypot(n.tx - n.px, n.ty - n.py);
       if (far > 0.3) { n.px += (n.tx - n.px) * follow; n.py += (n.ty - n.py) * follow; moving = true; } else { n.px = n.tx; n.py = n.ty; }
-      const sounding = !n.gone && !n.d.muted && ['ok', 'late', 'syncing', 'joining'].includes(n.d.state);
+      const sounding = !n.gone && (!n.d.muted || n.d.original) && ['ok', 'late', 'syncing', 'joining'].includes(n.d.state);
       const power = sounding ? (0.45 + 0.55 * (n.d.gain ?? 1)) * (n.d.state === 'joining' ? 0.5 : 1) : 0;
       n.power += (power - n.power) * (calm.matches ? 1 : 1 - Math.exp(-dt / 220));
       if (Math.abs(power - n.power) > 0.004) moving = true;
