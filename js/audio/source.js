@@ -1,14 +1,21 @@
-// Where the sound comes from: a tab (or the whole computer), files, a microphone or line-in, or the built-in beat.
+// Where the sound comes from: a link (YouTube and the like in the player window, or a sound address), a tab, files, a
+// microphone or line-in, or the built-in beat.
 //
 // Every source has `node` (stereo, ready to connect), `title`, `localMuted` (is the original silent on this device?) and
 // `stop()`. What can change while it runs (track, play state, shared tab) is a getter; `oncontrols` says that it did.
 // A source that ends by itself (sharing stopped, cable pulled) calls `onended`.
 //
-// Errors carry a `code`: 'capture-unsupported', 'capture-denied', 'no-audio', 'mic-denied', 'mic-missing',
-// 'file-unsupported', 'not-a-tab'. `system: true` on one means macOS or Windows refused, not the person in the browser's dialog.
+// Kinds and what they take: 'stage' { link }, see js/stage/stage.js · 'link' { link, title }, see link-source.js · 'tab'
+// { title } or { link }, only to give it a name · 'file' { file, files } · 'mic' { deviceId } · 'test'.
+//
+// Errors carry a `code`. Those of the first two are listed in their own files, the others: 'capture-unsupported',
+// 'capture-denied', 'no-audio', 'mic-denied', 'mic-missing', 'file-unsupported', 'not-a-tab'. `system: true` on one means macOS or Windows refused, not the person in the browser's dialog.
 import { RATE } from '../config.js';
+import { createLinkSource } from './link-source.js';
+import { parseLink } from '../stage/link.js';
+import { createStageSource } from '../stage/stage.js';
 
-const makers = { tab: tabSource, file: fileSource, mic: micSource, test: testSource };
+const makers = { stage: createStageSource, link: createLinkSource, tab: tabSource, file: fileSource, mic: micSource, test: testSource };
 
 export async function createSource(kind, { ctx, onended = () => {}, ...options }) {
   if (!makers[kind]) throw new Error(`Unknown source: ${kind}`);
@@ -22,8 +29,11 @@ const base = { surface: null, videoTrack: null, hasVideo: false, media: null, fi
 // ---- a browser tab -----------------------------------------------------------------------------------------------
 // Only a tab, never a window or the whole computer: the browser can hold a tab back, so this device plays the same
 // delayed copy as everybody else. Anything else would be heard here at once and from the others later.
+//
+// This is the way for everything that cannot be embedded, and for Spotify with one's own account. Chrome's list has the
+// tab somebody came from at the top, and only tabs in it. Which one was chosen it does not say, so the name comes from us.
 
-async function tabSource({ ctx, onended }) {
+async function tabSource({ ctx, title, link, onended }) {
   const devices = navigator.mediaDevices;
   if (!devices?.getDisplayMedia) throw fail('capture-unsupported', 'This browser cannot share the sound of a tab.');
 
@@ -87,7 +97,7 @@ async function tabSource({ ctx, onended }) {
   audio.addEventListener('ended', () => onended());
   return {
     ...base, kind: 'tab', node,
-    title: 'A tab', surface: 'browser', localMuted: true,
+    title: title || (link && parseLink(link)?.name) || 'A tab', surface: 'browser', localMuted: true,
     videoTrack: video, hasVideo: !!video,
     stop() {
       node.disconnect();

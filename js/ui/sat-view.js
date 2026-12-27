@@ -1,6 +1,12 @@
-// The page of an attached device. Three faces, one picture (see css/sat.css): the note to tap before it is attached, the
-// note finding its place on the line while it connects, and the note as big as the screen while it plays.
+// The page of a device that joined a room. Three faces, one picture (see css/sat.css): the note to tap before it is in, the
+// note finding its place on the line while it connects, and the note as big as the screen while it plays. Below it lies the
+// slab every device has: what plays, from whom, and the way to play something from here (now.js).
 import { h, icon, put } from './bits.js';
+import { createAsked } from './asked.js';
+import { createLineUp, isLiningUp } from './line-up.js';
+import { createNow } from './now.js';
+import { createPlaySheet } from './play-sheet.js';
+import { createKeys, createMine } from './playing.js';
 import { suggestName } from './platform.js';
 
 const TILT = -24 * Math.PI / 180;
@@ -26,7 +32,7 @@ export function mountSat(root, session, { goHome }) {
   let state = session.state;
   let face = '';               // 'ready' | 'wait' | 'play'
   let phase = '';              // what is on the screen; may lag behind state.phase for GRACE
-  let seen = false;            // it was attached before, so "ready" means: the sound was paused
+  let seen = false;            // it was in the room before, so "ready" means: the sound was paused
   let settled = false;         // it has played in this room; from then on it only ever "comes back"
   let away = 0;                // since when it has been trying to come back
   let typed = false;
@@ -49,14 +55,21 @@ export function mountSat(root, session, { goHome }) {
   const who = h('div', { class: 'sat-who' }, h('div', { class: 'sat-line' }), big, h('div', { class: 'sat-under' }, small, status));
   const emberNote = h('i');
   const ember = h('div', { class: 'sat-ember', 'aria-hidden': 'true' }, emberNote);
-  const hint = h('p', { class: 'sat-hint gone' }, 'Tap for volume and timing');
+  const hint = h('p', { class: 'sat-hint gone' }, 'Tap for the volume');
   const tap = h('button', { class: 'sat-tap', type: 'button', 'aria-label': 'Controls', 'aria-expanded': 'false', onclick: () => openSheet(!sheetOpen()) });
   const lift = h('div', { class: 'sat-lift' }, glow, h('div', { class: 'sat-shade' }), who);
   const play = h('section', { class: 'sat-play' }, lift, ember, hint, tap);
 
-  // ---------------------------------------------------------------- before it is attached
+  const mine = createMine(session);
+  const plays = createPlaySheet({ session, mine });
+  const now = createNow({ session, sheet: plays, mine });
+  const keys = createKeys(session);
+  const lineUp = createLineUp({ session });
+  const asked = createAsked(session); // only a computer is ever asked
+
+  // ---------------------------------------------------------------- before it is in the room
   const ask = h('h1', { class: 'sat-ask' });
-  const go = h('span', {}, 'Attach');
+  const go = h('span', {}, 'Join');
   const name = h('input', {
     type: 'text', maxlength: 40, autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go',
     'aria-label': 'Name of this device', value: state.name || suggestName(), oninput() { typed = true; },
@@ -110,29 +123,35 @@ export function mountSat(root, session, { goHome }) {
 
   const facts = h('dl', { class: 'sat-facts', hidden: true });
   const press = (label, onclick, extra = {}) => h('button', { class: 'btn', type: 'button', onclick, ...extra }, label);
-  const darkButton = press('Dark screen', () => { dark = !dark; write('unison.dark', dark ? '1' : ''); draw(); }, { 'aria-pressed': 'false' });
-  const factButton = press('Details', () => {
-    facts.hidden = !facts.hidden;
-    timing.hidden = !facts.hidden; // one or the other, so nobody has to scroll with a thumb
-    factButton.setAttribute('aria-expanded', String(!facts.hidden));
+  // One thing at a time between the volume and the feet: lining up, or the timing by hand, or the numbers.
+  function turnTo(box) {
+    const open = box.hidden;
+    for (const [each, button] of [[timing, timeButton], [facts, factButton]]) {
+      each.hidden = !(open && each === box);
+      button.setAttribute('aria-expanded', String(!each.hidden));
+    }
+    lineUp.el.hidden = open;
     drawSheet();
     makeRoom();
-  }, { 'aria-expanded': 'false' });
-  const timing = h('section', { class: 'sat-time' },
+  }
+  const darkButton = press('Dark', () => { dark = !dark; write('unison.dark', dark ? '1' : ''); draw(); }, { 'aria-pressed': 'false' });
+  const timeButton = press('Timing', () => turnTo(timing), { 'aria-expanded': 'false' });
+  const factButton = press('Details', () => turnTo(facts), { 'aria-expanded': 'false' });
+  const timing = h('section', { class: 'sat-time', hidden: true },
     h('header', {}, h('h2', {}, 'Timing'), zero, shift),
     h('div', { class: 'sat-steps' },
       h('div', {}, step(-10), step(-1), h('span', {}, 'earlier')),
       h('div', {}, step(1), step(10), h('span', {}, 'later'))),
     h('p', { class: 'sat-tip' }, 'Stand where you listen. Two beats instead of one? Tap until they become one.'));
   const sheet = h('aside', { class: 'sat-sheet', inert: true, 'aria-label': 'Controls of this device' },
-    h('div', { class: 'sat-vol' }, mute, slideBox),
-    timing, facts,
-    h('div', { class: 'sat-foot' }, darkButton, factButton, press('Detach', () => session.detach())));
+    keys.el, h('div', { class: 'sat-vol' }, mute, slideBox),
+    lineUp.el, timing, facts,
+    h('div', { class: 'sat-foot' }, darkButton, timeButton, factButton, press('Leave', () => session.detach())));
 
   const flashBig = h('p', { class: 'sat-big' });
   const flash = h('div', { class: 'sat-flash', 'aria-hidden': 'true' }, flashBig);
   const say = h('p', { class: 'sr-only', 'aria-live': 'polite' });
-  const view = h('main', { class: 'sat' }, play, ready, wait, top, sheet, flash, say);
+  const view = h('main', { class: 'sat' }, play, ready, wait, top, sheet, now.el, flash, say, plays.el, asked.el);
   root.append(view);
 
   // ---------------------------------------------------------------- drawing
@@ -160,12 +179,17 @@ export function mountSat(root, session, { goHome }) {
       ready.hidden = face !== 'ready';
       wait.hidden = face !== 'wait';
       top.hidden = face === 'play';
+      now.el.hidden = face !== 'play';
       if (face === 'play') {
         arrive = 0;
+        fitDock();
       } else openSheet(false);
       touch();
     }
     view.style.setProperty('--device', face === 'play' || seen ? state.color : 'var(--text)');
+    now.draw(state, mine.note(state));
+    plays.draw(state);
+    asked.draw(state);
     if (face === 'play') drawPlay();
     else if (face === 'ready') drawReady();
     else drawWait();
@@ -185,6 +209,7 @@ export function mountSat(root, session, { goHome }) {
     }
     ember.hidden = !dark;
     glow.hidden = who.hidden = dark;
+    view.toggleAttribute('data-dark', dark);
     // In surround the place matters most: that is what somebody carrying phones around looks for.
     setBig(role || state.name);
     put(small, returning ? 'Coming back' : state.muted ? 'Muted' : role ? state.name : '');
@@ -193,14 +218,13 @@ export function mountSat(root, session, { goHome }) {
       : Date.now() - away > LONG ? `Still looking for ${host()}. Is this device online?`
       : 'The music returns by itself.')
       : state.muted ? 'Tap to turn the sound on again.'
-      : phase === 'quiet' ? `Attached. Nothing is playing on ${host()} yet.`
+      : phase === 'quiet' ? ''
       : state.phase !== 'playing' ? 'One moment'
-      : state.needMs > state.delay ? `Too slow for this room. Give it more delay on ${host()}.`
+      : state.needMs > state.delay ? 'Too slow for this room. Give it more delay.'
       : !state.inSync ? 'Getting in time'
       // Keeping to the clock is all this device can know by itself. What is heard, only the microphone can say.
-      : state.hostOriginal ? `Keeps time. ${host()} plays ${Math.round(state.delay)} ms ahead, so keep it silent.`
-      : state.tuned ? 'In sync, tuned in this room'
-      : `Keeps time, not tuned yet. Tune it on ${host()}.`);
+      : state.tuned ? 'In sync'
+      : 'Keeps time, not lined up yet');
     announce(`${role ? `${role}. ` : ''}${status.textContent}`);
     drawSheet();
   }
@@ -209,23 +233,23 @@ export function mountSat(root, session, { goHome }) {
     if (!typed && document.activeElement !== name) name.value = state.name || suggestName();
     called.hidden = seen;
     put(ask, seen ? 'The sound was paused' : 'Make this device a speaker');
-    put(go, seen ? 'Go on' : 'Attach');
-    put(note, seen ? 'By a call, the lock button or another app.' : 'Turn its volume up. Silent mode is fine.');
+    put(go, seen ? 'Go on' : 'Join');
+    put(note, seen ? 'By a call, the lock button or another app.' : 'Turn its volume up.');
     announce(ask.textContent);
   }
 
-  const again = () => press('Attach again', () => session.attach({ name: state.name }), { class: 'btn primary' });
+  const again = () => press('Join again', () => session.attach({ name: state.name }), { class: 'btn primary' });
   const home = () => press('Start page', goHome);
   const stop = label => press(label, () => session.detach());
 
   function drawWait() {
     const [step, head1, text, ...buttons] = {
-      searching: () => ['searching', 'Looking for the room', `Is Unison open on the device that plays, with code ${room}?`, stop('Stop')],
+      searching: () => ['searching', 'Looking for the room', `Is it open on another device, with the code ${room}?`, stop('Stop')],
       connecting: () => ['connecting', 'Found it', `Connecting to ${host()}.`, stop('Stop')],
-      syncing: () => ['syncing', 'Getting in time', `Comparing clocks with ${host()}. A few seconds, then it plays.`, stop('Stop')],
+      syncing: () => ['syncing', 'Getting in time', 'A few seconds, then it plays.', stop('Stop')],
       blocked: () => ['blocked', 'No way through', 'These two networks keep the devices apart. Join the same Wi‑Fi, or let one phone open a hotspot for all. It keeps trying meanwhile.', stop('Stop')],
-      detached: () => ['over', 'Detached', 'This device is silent.', again(), home()],
-      kicked: () => ['over', 'Removed', `Somebody took this device out of the room, on ${host()}.`, again(), home()],
+      detached: () => ['over', 'You left', 'This device is silent.', again(), home()],
+      kicked: () => ['over', 'Removed', 'Somebody took this device out of the room.', again(), home()],
       error: () => ['over', ...trouble(state.error), again(), home()],
     }[phase]();
     if (wait.dataset.phase !== phase) {
@@ -272,6 +296,7 @@ export function mountSat(root, session, { goHome }) {
     for (const el of [mid, head, ring]) el.style.transform = scaled(REST);
     bigText = '';
     draw();
+    fitDock();
     makeRoom();
   }
   // How large the note has to be (its shorter half axis) to touch this point, seen from the middle.
@@ -362,10 +387,13 @@ export function mountSat(root, session, { goHome }) {
     sheet.inert = !open;
     tap.setAttribute('aria-expanded', String(open));
     hint.classList.add('gone');
+    view.toggleAttribute('data-open', open);
     if (open) { drawSheet(); sheet.scrollTop = 0; }
     makeRoom();
     keepSheet();
   }
+  // The controls stand on the slab, so their place depends on its height.
+  function fitDock() { view.style.setProperty('--dock', `${now.el.offsetHeight}px`); }
   // The name stays readable in what the controls leave free.
   function makeRoom() {
     const beside = matchMedia('(min-aspect-ratio: 13/10)').matches; // as in css/sat.css
@@ -373,14 +401,17 @@ export function mountSat(root, session, { goHome }) {
       : [0, -Math.min(sheet.offsetHeight / 2, size.h * .28)];
     lift.style.transform = `translate(${by[0]}px, ${by[1]}px)`;
   }
+  const ticking = setInterval(() => { if (sheetOpen() && !document.hidden) keys.tick(); }, 500);
   // Every touch gives the controls new time. Reading the details takes longer.
   function keepSheet() {
     clearTimeout(hideTimer);
-    if (sheetOpen()) hideTimer = setTimeout(openSheet, facts.hidden ? HIDE_AFTER : HIDE_AFTER * 4, false);
+    if (sheetOpen()) hideTimer = setTimeout(() => (isLiningUp(state) ? keepSheet() : openSheet(false)), facts.hidden ? HIDE_AFTER : HIDE_AFTER * 4);
   }
 
   function drawSheet() {
     if (!sheetOpen()) return;
+    keys.draw(state);
+    lineUp.draw(state, { lead: !state.tuned, tuned: state.tuned });
     const v = Math.round(state.gain * 100);
     if (+slide.value !== v) slide.value = v;
     slide.style.setProperty('--fill', `${v}%`);
@@ -453,7 +484,7 @@ export function mountSat(root, session, { goHome }) {
     document.body.style.backgroundColor = colour || before.ground;
   }
 
-  const onkey = e => { if (e.key === 'Escape') openSheet(false); };
+  const onkey = e => { if (e.key === 'Escape' && !plays.el.open) openSheet(false); };
   const onshow = () => { touch(); tick(); };
   const watch = new ResizeObserver(measure);
   view.addEventListener('pointerdown', touch);
@@ -470,14 +501,17 @@ export function mountSat(root, session, { goHome }) {
     if (size.w) draw();
   });
   watch.observe(view); // measures and draws for the first time
+  watch.observe(now.el);
   document.fonts?.ready.then(() => { if (view.isConnected) measure(); });
 
   return {
     destroy() {
       unsubscribe();
+      asked.destroy();
       watch.disconnect();
       cancelAnimationFrame(raf);
       clearInterval(rest);
+      clearInterval(ticking);
       for (const t of [hideTimer, graceTimer, hintTimer, longTimer]) clearTimeout(t);
       removeEventListener('keydown', onkey);
       document.removeEventListener('visibilitychange', onshow);

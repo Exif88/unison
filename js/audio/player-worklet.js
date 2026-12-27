@@ -299,6 +299,8 @@ class UnisonPlayer extends AudioWorkletProcessor {
     const want = this.target(this.frame);
     if (want === want) this.music(want, n, L, R);
     if (this.fadeAt >= 0) this.crossfade(n, L, R);
+    // The second output: the music alone, as it is due here, whatever this device's volume, mute and tuning sounds are.
+    if (outputs[1]?.[1]) { outputs[1][0].set(L); outputs[1][1].set(R); }
     this.finish(n, L, R);
     if (++this.quanta % this.every === 0) this.report(this.every * n);
     return this.alive;

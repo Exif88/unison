@@ -4,7 +4,7 @@
 <!-- node dev/lab.mjs dev/lab/link.html     The way through the relay: link-relay.html
      Reloads, background tabs and bad networks need real tabs: dev/test/link.test.mjs with link-tab.html -->
 <script type="module">
-import { check, report, until, wait, spread, makeBus, host, sat, play } from './link-kit.js';
+import { check, report, until, wait, spread, makeBus, host, sat, play, startPlayingUp, stopPlaying } from './link-kit.js';
 import { now } from '../../js/time.js';
 
 report(async () => {
@@ -40,6 +40,13 @@ report(async () => {
   check('pings answered', out.clock.there.n > 150);
   check('rtt on both sides', h.peers.get('a').rtt > 0 && a.link.rtt > 0, `${h.peers.get('a').rtt} / ${a.link.rtt}`);
   check('path is direct on both sides', h.peers.get('a').path === 'direct' && a.link.path === 'direct', h.peers.get('a').path + ' / ' + a.link.path);
+
+  // 2b. one of them plays: straight up, to the host alone
+  const up = startPlayingUp(b, 400);
+  await wait(2000);
+  await stopPlaying();
+  check('sound from a satellite', up.refused === 0 && h.heard.length === up.sent && h.heard.every(([id]) => id === 'b') && b.link.waiting < 20,
+    `${h.heard.length} of ${up.sent}, ${b.link.waiting} ms wait`);
 
   // 3. control both ways
   a.link.send({ hello: 'ä €' });

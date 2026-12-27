@@ -3,7 +3,7 @@
 <title>Lab: link, through the relay and back</title>
 <!-- node dev/lab.mjs dev/lab/link-relay.html     With a stand-in for js/net/pipe.js -->
 <script type="module">
-import { check, report, until, wait, spread, makeBus, makePipes, host, sat, startPlaying, stopPlaying } from './link-kit.js';
+import { check, report, until, wait, spread, makeBus, makePipes, host, sat, startPlaying, startPlayingUp, stopPlaying } from './link-kit.js';
 import { now } from '../../js/time.js';
 
 // A direct way that is dead without anybody saying so: nothing that is sent on it arrives.
@@ -83,6 +83,21 @@ report(async () => {
   out.packets = { sent: run.sent, missing: run.sent - a.seqs.size };
   out.chat = await endChat();
   check('every control message once and in order', out.chat.ok, JSON.stringify(out.chat));
+
+  // 3b. a satellite plays while its direct way dies and comes back: nothing of it is missing for longer than that takes
+  const seqs = () => new Set(h.heard.filter(([id]) => id === 'a').map(([, seq]) => seq));
+  h.heard.length = 0;
+  const up = startPlayingUp(a, 400);
+  await wait(1000);
+  isDead = true;
+  await until('a on the relay', () => a.link.path === 'relay');
+  await wait(1000);
+  isDead = false;
+  await until('a direct again', () => a.link.path === 'direct', 30_000);
+  await wait(500);
+  await stopPlaying();
+  out.up = { sent: up.sent, missing: up.sent - seqs().size, last: Math.max(...seqs()) };
+  check('sound from a satellite, over to the relay and back', out.up.missing < 320 && out.up.last === up.sent - 1, JSON.stringify(out.up));
 
   // 4. the relay fails as well: said so, and healed
   bus.blocked = true;

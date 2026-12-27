@@ -4,12 +4,13 @@
 // Starts with the first sound from the microphone (browsers send zeros until it is open) and says ten times a second how
 // far it is. With { t: 'done' } both recordings are handed over.
 registerProcessor('unison-check', class extends AudioWorkletProcessor {
-  constructor({ processorOptions: { frames } }) {
+  constructor({ processorOptions: { frames, skip = 0 } }) {
     super();
     this.mic = new Float32Array(frames);
     this.ref = new Float32Array(frames);
     this.fill = 0;
     this.told = 0;
+    this.skip = skip;    // frames to let pass once the microphone is open
     this.over = false;
     this.port.onmessage = () => { this.over = true; };
   }
@@ -21,6 +22,7 @@ registerProcessor('unison-check', class extends AudioWorkletProcessor {
       let open = false;
       if (m) for (let i = 0; i < m.length; i++) if (m[i] !== 0) { open = true; break; }
       if (!open) return true;
+      if (this.skip > 0) { this.skip -= m.length; if (this.skip % 6400 < 128) this.port.postMessage({ t: 'at', frames: 0 }); return true; }
     }
     const size = m ? m.length : ref[0] ? ref[0].length : 128;
     const n = Math.min(size, this.mic.length - this.fill);

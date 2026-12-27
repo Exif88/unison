@@ -9,7 +9,7 @@ direct way. Then the sound needs a place in the middle that everybody can reach,
 | Path | What for |
 |---|---|
 | `/mqtt` | one more meeting point: the small messages with which two devices find each other |
-| `/sound` | the sound itself, for devices without a direct way: the host sends it once, the relay passes it on to each |
+| `/sound` | the sound itself, for devices without a direct way: the host sends it once, the relay passes it on to each. When another device plays, it sends its sound to the host in the same way |
 | everything else | the site, with `--site`: files only, nothing hidden (`.git`), nothing outside the folder |
 
 Everything it passes on is encrypted with a key made from the room code. It sees device ids, sizes and who gets what,
@@ -21,7 +21,7 @@ cannot read or change the content, stores nothing and logs only its start.
 |---|---|---|
 | Rooms with sound | 8, of them 2 from one internet address, and only while a host is in them | refused, the page tries again |
 | Devices in a room | 12 and the host | refused, the page tries again |
-| Sound from one host | 2.5 Mbit/s (both formats at once) | dropped |
+| Sound from one device that plays | 2.5 Mbit/s (both formats at once) | dropped |
 | Sound sent out, all rooms together | 40 Mbit/s, `--upload 20` changes it | dropped |
 | Sound waiting for a slow device | 150 ms, or what the host allows (at most 1.5 s) | the oldest is dropped |
 | Connections | 60 from one address, two for a device; 1000 in total | refused |
@@ -52,6 +52,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now unison-relay
 curl -I http://127.0.0.1:8787/
 ```
+
+**The relay of 25 December has to be replaced** (`relay.py` changed on 27 December 2026: any device can play, not only the
+host). Until then everything goes on working, with one limit: a device that plays *through the relay* gets Opus through
+(up to about 100 kbit/s, squeezed in between the small messages, without the care for bad networks), but no uncompressed
+sound, so an iPhone without Opus is not heard that way. Pages from before work with the new relay. To update, copy
+`relay/relay.py` over the old one and `sudo systemctl restart unison-relay`.
 
 After an update of the folder new site files are served at once. `sudo systemctl restart unison-relay` is only needed
 when `relay.py` changed; devices whose sound comes through it are silent for a moment then and come back by themselves.

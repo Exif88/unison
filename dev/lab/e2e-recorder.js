@@ -48,3 +48,21 @@ export async function record(engine, seconds) {
     spreadMs: pairs.at(-1) - pairs[0], holes, outputLatency: ctx.outputLatency, pcm: btoa(s),
   };
 }
+
+// Music that says who plays it: soft noise at a loudness of its own, never silent, never the same twice. rms = 0..1.
+export function noise({ name, rms, seconds, seed }) {
+  const rate = 48000, n = rate * seconds, v = new DataView(new ArrayBuffer(44 + n * 4));
+  const text = (at, s) => { for (let i = 0; i < s.length; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+  text(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); text(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); text(36, 'data'); v.setUint32(40, n * 4, true);
+  let low = 0, s = seed;
+  for (let i = 0; i < n; i++) {
+    s = (s * 16807) % 2147483647;
+    low += 0.4 * ((s / 1073741823.5 - 1) - low);
+    const x = Math.max(-1, Math.min(1, low * rms / 0.289)) * 32767;
+    v.setInt16(44 + i * 4, x, true);
+    v.setInt16(46 + i * 4, x, true);
+  }
+  return new File([v.buffer], name + '.wav', { type: 'audio/wav' });
+}

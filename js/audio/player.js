@@ -20,7 +20,7 @@ export class Player {
   onstats = null;
   onlevel = null;
 
-  #ctx; #clock; #mix; #node = null; #output;
+  #ctx; #clock; #mix; #node = null; #output; #reference = null;
   #delay = 350; #trim = 0; #gain = 1; #muted = false;
 
   #stream = null;            // { slot, pts, ms }: the slot that starts at host time pts, and how long one lasts
@@ -53,12 +53,19 @@ export class Player {
     const [p] = await Promise.all([probe(), ctx.audioWorklet.addModule(new URL('./player-worklet.js', import.meta.url))]);
     this.#prime = p.shift;
     const node = this.#node = new AudioWorkletNode(ctx, 'unison-player', {
-      numberOfInputs: 0, outputChannelCount: [2], processorOptions: kernel(Math.min(1, ctx.sampleRate / RATE)),
+      numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2], processorOptions: kernel(Math.min(1, ctx.sampleRate / RATE)),
     });
     node.port.onmessage = e => this.#tick(e.data);
     this.#volume();
     if (this.#mix) { node.connect(this.#mix.input); this.#mix.output.connect(ctx.destination); }
     else node.connect(ctx.destination);
+  }
+
+  // The music as it is due on this device, also while it is muted, and without tuning sounds: what the check by ear
+  // (sync/check.js) holds against the microphone.
+  get reference() {
+    if (!this.#reference && this.#node) this.#node.connect(this.#reference = new GainNode(this.#ctx), 1);
+    return this.#reference;
   }
 
   get delay() { return this.#delay; }
@@ -82,6 +89,7 @@ export class Player {
     this.#node.port.postMessage({ t: 'stop' });
     this.#node.port.onmessage = null;
     this.#node.disconnect();
+    this.#reference = null;
     try { this.#mix?.output.disconnect(this.#ctx.destination); } catch {}
     this.#node = null;
     this.#decoder?.close();

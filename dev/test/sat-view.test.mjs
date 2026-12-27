@@ -1,4 +1,4 @@
-// The satellite page against the mock session, in a real Chrome the size of a phone.
+// The page of a phone that joined, against the mock session, in a real Chrome of that size.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lab } from '../lab.mjs';
@@ -13,6 +13,7 @@ const open = async (phase = 'ready') => {
 const set = patch => page.evaluate(p => window.unison.mockSet(p), patch);
 const visible = sel => page.$eval(sel, e => e.checkVisibility());
 const text = sel => page.$eval(sel, e => e.textContent);
+const press = words => page.evaluate(w => [...document.querySelectorAll('.sat-sheet button')].find(b => b.textContent === w).click(), words);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 before(async () => {
@@ -22,7 +23,7 @@ before(async () => {
 });
 after(() => l.close());
 
-test('Attach works straight from the tap and takes the name along', async () => {
+test('Join works straight from the tap and takes the name along', async () => {
   await open();
   await page.evaluate(() => {
     const real = window.unison.attach;
@@ -83,28 +84,26 @@ test('a short hiccup keeps the picture, a real loss is told', async () => {
   }
   await set({ phase: 'playing' });
   assert.equal(await page.$eval('.sat', e => e.dataset.note), 'full', 'back at once');
-  assert.equal(await text('.sat-state'), 'Keeps time, not tuned yet. Tune it on Notebook.');
+  assert.equal(await text('.sat-state'), 'Keeps time, not lined up yet');
   await set({ phase: 'blocked' });
   await sleep(2200);
   assert.equal(await text('.sat-words h1'), 'No way through');
 });
 
-test('says "in sync" only when a microphone has measured it and nobody plays ahead', async () => {
+test('says "in sync" only when a microphone has measured it', async () => {
   await open('playing');
   const now = () => text('.sat-state');
   assert.doesNotMatch(await now(), /in sync/i);
   await set({ tuned: true });
-  assert.equal(await now(), 'In sync, tuned in this room');
-  await set({ hostOriginal: true, delay: 420 });
-  assert.equal(await now(), 'Keeps time. Notebook plays 420 ms ahead, so keep it silent.');
-  await set({ hostOriginal: false, inSync: false });
+  assert.equal(await now(), 'In sync');
+  await set({ inSync: false });
   assert.equal(await now(), 'Getting in time');
 });
 
 test('identify lights up the whole screen, also a dimmed and dark one', async () => {
   await open('playing');
   await page.tap('.sat-tap');
-  await page.evaluate(() => [...document.querySelectorAll('.sat-foot button')].find(b => b.textContent === 'Dark screen').click());
+  await page.evaluate(() => [...document.querySelectorAll('.sat-foot button')].find(b => b.textContent === 'Dark').click());
   await page.$eval('.sat', e => { e.dataset.dim = ''; });
   await set({ identify: 1 });
   await sleep(120);
@@ -130,6 +129,7 @@ test('controls: volume, timing in both steps, and they leave by themselves', asy
   const at = () => page.evaluate(() => ({ trim: window.unison.state.trim, gain: window.unison.state.gain, muted: window.unison.state.muted }));
   await page.tap('.sat-tap');
   await sleep(500);
+  await press('Timing');
   for (const label of ['10 milliseconds earlier', '1 milliseconds later', '1 milliseconds later']) await page.tap(`[aria-label="${label}"]`);
   assert.equal((await at()).trim, -8);
   assert.equal(await text('.sat-time output'), '8 ms earlier');
@@ -145,6 +145,30 @@ test('controls: volume, timing in both steps, and they leave by themselves', asy
   await sleep(2600);
   assert.equal(await page.$eval('.sat-sheet', e => e.classList.contains('open')), false);
   assert.equal(await page.$eval('.sat-sheet', e => e.inert), true);
+});
+
+test('the slab stays in reach: with the controls open, after a long time, and in the dark only behind one tap', async () => {
+  await open('playing');
+  const go = () => page.$eval('.now-go', e => {
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return e.contains(top) && r.bottom <= innerHeight;
+  });
+  assert.equal(await go(), true);
+  await page.tap('.sat-tap');
+  await sleep(500);
+  assert.equal(await go(), true, 'the controls stand on it, not over it');
+  const over = await page.evaluate(() => document.querySelector('.sat-foot').getBoundingClientRect().bottom - document.querySelector('.now').getBoundingClientRect().top);
+  assert.ok(over <= 0, `the last buttons are ${over} px under the slab`);
+  await press('Dark');
+  await page.touchscreen.tap(195, 40);
+  await sleep(800);
+  assert.equal(await page.$eval('.now', e => getComputedStyle(e).opacity), '0');
+  await page.tap('.sat-tap');
+  await sleep(800);
+  assert.equal(await go(), true);
+  await page.evaluate(() => localStorage.clear());
+  await page.$eval('.sat', e => { e.dataset.dim = ''; });
+  assert.equal(await go(), true, 'dimmed is not gone');
 });
 
 test('leaves the page as it was', async () => {

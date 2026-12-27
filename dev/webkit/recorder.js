@@ -18,7 +18,7 @@ if (typeof registerProcessor === 'function') {
   });
 }
 
-export async function record(engine, seconds) {
+export async function record(engine, seconds, { stamps = false } = {}) {
   const { now } = await import(new URL('../../js/time.js', import.meta.url).href);
   const { ctx, mixNode } = engine;
   await ctx.audioWorklet.addModule(new URL('./recorder.js', import.meta.url).href);
@@ -58,5 +58,7 @@ export async function record(engine, seconds) {
   return {
     kind: coarse ? 'rendered' : 'heard', rate: ctx.sampleRate, startMs: mean + first / ctx.sampleRate * 1000,
     blocks: apart / ys.length * ctx.sampleRate / 128, spreadMs: core.at(-1) - core[0], holes, outputLatency: ctx.outputLatency, pcm: btoa(s),
+    // context s, and local ms minus context ms; the mean that startMs is made of; the first frame in s
+    ...(stamps && { stamps: ys.filter((_, i) => i % 4 === 0), mean, first: first / ctx.sampleRate }),
   };
 }

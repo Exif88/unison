@@ -8,7 +8,8 @@
          pieces of MQTT 3.1.1 over WebSocket that js/net/mqtt.js uses, so to a browser it is one more broker, but one
          that carries only Unison's topics.
 /sound   Where there is no direct way, the encrypted sound itself: the host sends it once, the relay passes it on to
-         every device that needs it (js/net/pipe.js, which also describes the messages).
+         every device that needs it (js/net/pipe.js, which also describes the messages). Any other device that plays
+         sends its sound to the host, which passes it on in turn.
 
 It keeps nothing and writes nothing about anybody down. It speaks plain http and belongs behind something that adds
 https (see README.md).
@@ -48,7 +49,7 @@ MAX_ROOMS_PER_ADDRESS = 2
 MAX_SATS = 12              # devices in a room besides the host
 SEATS = 16                 # more than devices, so a place that becomes free is not given away again at once
 HOST = 255                 # the seat of the host
-UP = 2_500_000 // 8        # bytes per second from one host: both formats at once
+UP = 2_500_000 // 8        # bytes per second from the one that plays: both formats at once
 SMALL = 30_000             # bytes per second of everything but sound, from one device
 MAX_HOLD_MS = 1500
 CTRL, AUDIO, CLOCK, ACK, BEAT = range(5)
@@ -636,25 +637,24 @@ class Member(Socket):
             self.leave().announce()
 
     def tell(self, members):
-        self.write(frame(1, json.dumps({'members': members}).encode()))
+        # up: a satellite may send sound as well. Pages from before that do not look at it.
+        self.write(frame(1, json.dumps({'members': members, 'up': 1}).encode()))
 
     def receivers(self, mask):
+        if self.seat != HOST:
+            return [self.room.host] if self.room.host else []
         return [sat for seat, sat in self.room.sats.items() if mask >> seat & 1]
 
     def pass_on(self, data):
         """Small and never held back, so it overtakes all sound that waits."""
         if len(data) < 3:
             raise Refuse
-        if self.seat == HOST:
-            to = self.receivers(int.from_bytes(data[1:3], 'big'))
-        else:
-            to = [self.room.host] if self.room.host else []
         out = frame(2, bytes((data[0], self.seat)) + data[3:])
-        for member in to:
+        for member in self.receivers(int.from_bytes(data[1:3], 'big')):
             member.write(out)
 
     def sound(self, data):
-        if self.seat != HOST or len(data) < 5:
+        if len(data) < 5:
             raise Refuse
         self.sounds += 1
         if time.monotonic() * 1000 - self.acked >= ACK_MS:
@@ -664,9 +664,9 @@ class Member(Socket):
         to = self.receivers(int.from_bytes(data[1:3], 'big'))
         if not self.up.take(len(data)) or not self.relay.upload.take(len(data) * len(to)):
             return
-        out = frame(2, bytes((AUDIO, HOST)) + data[5:])
-        for sat in to:
-            sat.flow.push(out, data[3], min(data[4] * 10, MAX_HOLD_MS))
+        out = frame(2, bytes((AUDIO, self.seat)) + data[5:])
+        for member in to:
+            member.flow.push(out, data[3], min(data[4] * 10, MAX_HOLD_MS))
 
     def ack(self):
         if self.ack_timer:

@@ -114,6 +114,16 @@ test('somebody who misses a turn gets a second try; somebody who never sounds is
   assert.equal(r.b.heard, false);
 });
 
+// A computer that plays the original is left out of the run. Its music goes on, and there is one phone on a mobile network.
+test('one phone alone, told late: a missed turn in a room that is not loud is not "too noisy"', async () => {
+  const phone = { id: 'p', lateMs: 25, speaker: SPEAKERS.phone, room: quiet, gain: 0.35 };
+  for (const [noise, noiseRms] of [['pink', 0.002], ['music', 0.05]]) {
+    const sim = new SimRoom({ rnd: random(21), noise, noiseRms, devices: [{ ...phone, mute: turn => turn === 0 }] });
+    const r = await sim.run();
+    assert.ok(r.p.heard && Math.abs(r.p.offsetMs - 25 - 23) < 0.5, `${noise}: ${JSON.stringify(r)}`);
+  }
+});
+
 test('a device later than its slot is not mistaken for the next one, and is found in the second try', async () => {
   for (const lateMs of [800, 700, 1480]) {
     const r = await new SimRoom({ rnd: random(4), devices: pair({ lateMs }) }).run();
@@ -216,6 +226,8 @@ test('trims line everybody up with the earliest', () => {
   // Tuned before, and the earliest is not heard this time: the others stay in line with it.
   close(trimsFrom({ a: lost, b: heard(207), c: heard(21) }, { a: 0, b: -187, c: -1 }), { a: 0, b: -187, c: -1 });
   close(trimsFrom({ a: lost, b: lost }, { a: 3, b: -4 }), { a: 3, b: -4 });
+  // Alone: nothing to compare with, so nothing changes.
+  close(trimsFrom({ b: heard(207) }, { b: -16.3 }), { b: -16.3 });
 });
 
 test('the recording keeps its time when messages are held up and clocks drift', () => {

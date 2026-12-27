@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { lab } from '../lab.mjs';
 import { webkit } from './webkit.mjs';
 import { site } from './site.mjs';
+import { endBy } from './deadline.mjs';
 import { compare, trackOf } from './compare.mjs';
 
 const opt = Object.fromEntries(process.argv.slice(2).map(a => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
@@ -25,6 +26,7 @@ const COUNT = +(opt.count || 10), LIMIT = 4; // ms: beyond this two speakers are
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const port = await new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const relay = spawn('python3', [fileURLToPath(new URL('../../relay/relay.py', import.meta.url)), '--host', '127.0.0.1', '--port', String(port)], { stdio: 'ignore' });
+endBy(2 + COUNT * 0.6 + (opt.origin ? 2 : 0), () => relay.kill());
 await sleep(700);
 const query = '&relay=' + encodeURIComponent(`ws://127.0.0.1:${port}/mqtt`);
 const middle = a => [...a].sort((x, y) => x - y)[a.length >> 1];

@@ -2,6 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
 import { openPipe } from '../../js/net/pipe.js';
 import { deriveRoom } from '../../js/net/crypto.js';
 import { decodePacket } from '../../js/net/packet.js';
@@ -34,6 +35,16 @@ function peer(options) {
   cleanup.push(() => pipe.close());
   return p;
 }
+// The relay as it ran before a satellite could play: it hangs up on one that sends sound (kind 1).
+async function oldRelay() {
+  const file = new URL('../out/relay-old.py', import.meta.url);
+  const now = await readFile(new URL('../../relay/relay.py', import.meta.url), 'utf8');
+  const old = now.replace(", 'up': 1}", '}').replace('        if len(data) < 5:\n', '        if self.seat != HOST or len(data) < 5:\n');
+  assert.equal(now.length - old.length, ", 'up': 1".length - 'self.seat != HOST or '.length, 'relay.py looks different now');
+  await writeFile(file, old);
+  return relay(0, [], file);
+}
+
 const host = (url, more) => peer({ url, role: 'host', id: 'h', ...more });
 const sat = (url, n, more) => peer({ url, role: 'sat', id: 's' + n, ...more });
 
@@ -47,8 +58,8 @@ const bytes = (...b) => new Uint8Array(b).buffer;
 function clocks(h, s, everyMs = 100) {
   const trips = [], old = h.pipe.onmessage, sOld = s.pipe.onmessage;
   h.pipe.onmessage = m => { if (m.channel === 'clock') h.pipe.send('clock', m.data, [m.from]); else old(m); };
-  s.pipe.onmessage = m => { if (m.channel === 'clock') trips.push(m.at - new Float64Array(m.data)[0]); else sOld(m); };
-  const timer = setInterval(() => s.pipe.send('clock', Float64Array.of(now()).buffer, 'host'), everyMs).unref();
+  s.pipe.onmessage = m => { if (m.channel === 'clock') trips.push(m.at - new Float64Array(m.data)[1]); else sOld(m); };
+  const timer = setInterval(() => s.pipe.send('clock', Float64Array.of(2, now()).buffer, 'host'), everyMs).unref();
   return { trips, stop: () => clearInterval(timer) };
 }
 
@@ -73,12 +84,12 @@ test('one upload reaches five devices, and only those it is meant for', async ()
 
   for (const s of sats) s.pipe.send('ctrl', { hi: s.pipe.peers[0] }, 'host');
   for (let i = 0; i < 50; i++) h.pipe.send('ctrl', i, 's6');
-  h.pipe.send('clock', bytes(1, 2, 3), ['s1', 's6', 'nobody']);
+  h.pipe.send('clock', bytes(9, 2, 3), ['s1', 's6', 'nobody']);
   await until(() => h.ctrl.length === 6 && sats[5].ctrl.length === 50 && sats[5].clocks.length, 'the small ones');
   assert.deepEqual(h.ctrl.map(m => m.from).toSorted(), [...five, 's6']);
   assert.deepEqual(sats[5].ctrl.map(m => m.data), Array.from({ length: 50 }, (_, i) => i));
   assert.equal(sats[5].ctrl[0].from, 'h');
-  assert.deepEqual([...new Uint8Array(sats[0].clocks[0].data)], [1, 2, 3]);
+  assert.deepEqual([...new Uint8Array(sats[0].clocks[0].data)], [9, 2, 3]);
   assert.equal(sats[1].clocks.length, 0);
   assert.equal(h.pipe.send('ctrl', 1, ['nobody']), false);
   sats[5].pipe.close();
@@ -241,14 +252,14 @@ async function raw(url, hello, ...messages) {
   return { ws, got, get code() { return code; } };
 }
 
-test('strangers: another code, the topic without the pass, a satellite that wants to play, nonsense', async () => {
+test('strangers: another code, the topic without the pass, nonsense', async () => {
   const r = await relay();
   const h = host(r.url), s = sat(r.url, 1), other = sat(r.url, 1, { room: 'K7MX2Q' });
   await until(() => h.pipe.peers.length === 1 && other.pipe.state === 'open', 'connected');
   const music = play(buf => h.pipe.send('audio', buf, ['s1']));
   const { topic, pass } = await deriveRoom('K7MX2P');
   const seen = await raw(r.url, { room: topic, pass: '0'.repeat(32), role: 'sat', id: 'x' });
-  assert.deepEqual(seen.got, ['{"members": []}'], 'who only knows the topic is alone');
+  assert.deepEqual(seen.got, ['{"members": [], "up": 1}'], 'who only knows the topic is alone');
   assert.equal(other.sound.length, 0);
   assert.deepEqual(other.pipe.peers, []);
 
@@ -258,7 +269,7 @@ test('strangers: another code, the topic without the pass, a satellite that want
   assert.equal(liar.code, 0);
   const hello = { room: topic, pass, role: 'sat', id: 'y' };
   for (const [what, ...said] of [
-    ['a satellite playing', hello, new Uint8Array(40).fill(1)],
+    ['sound without an end', hello, new Uint8Array(4).fill(1)],
     ['unknown kind', hello, new Uint8Array(40).fill(9)],
     ['too short', hello, new Uint8Array([0])],
     ['text later', hello, 'hello'],
@@ -271,6 +282,48 @@ test('strangers: another code, the topic without the pass, a satellite that want
   music.stop();
   await until(() => s.sound.length === music.sent, 'the real one heard all of it');
   for (const x of [seen, liar]) x.ws.close();
+});
+
+test('a satellite plays: its sound goes to the host alone, through a bad road as well', async () => {
+  const r = await relay(), bad = await road(r.port, { delay: 40 });
+  const h = host(r.url), s = sat(bad.url, 1), other = sat(r.url, 2);
+  await until(() => h.pipe.peers.length === 2 && s.pipe.peers.length === 1, 'everybody there');
+  const music = play(buf => s.pipe.send('audio', buf, 'host'));
+  await wait(1500);
+  assert.deepEqual(h.sound.map(p => p.seq), h.sound.map((_, i) => i));
+  assert.equal(s.pipe.dropped, 0);
+  bad.stall();
+  await wait(1200);
+  assert.ok(s.pipe.waiting > 50 && s.pipe.dropped > 20, `${s.pipe.waiting} ms wait, ${s.pipe.dropped} dropped`);
+  bad.go();
+  await wait(1200);
+  music.stop();
+  await wait(300);
+  assert.ok(percentile(h.sound.slice(-80).map(p => p.late), 0.95) < 100, 'and it has caught up');
+  assert.ok(h.sound.length > music.sent * 0.6);
+  assert.equal(other.sound.length, 0);
+});
+
+test('an old relay: a satellite still gets its Opus through, but no PCM, and is not thrown out', async () => {
+  const r = await oldRelay();
+  const h = host(r.url), s = sat(r.url, 1);
+  await until(() => h.pipe.peers.length === 1 && s.pipe.peers.length === 1, 'both there');
+  const c = clocks(h, s);
+  const music = play(buf => s.pipe.send('audio', buf, 'host'), { size: 120 }); // 96 kbit/s
+  await wait(4000);
+  music.stop();
+  c.stop();
+  await wait(300);
+  assert.deepEqual(h.sound.map(p => p.seq), h.sound.map((_, i) => i));
+  assert.ok(h.sound.length >= music.sent - 1);
+  assert.ok(percentile(h.sound.map(p => p.late), 0.95) < 60, `${percentile(h.sound.map(p => p.late), 0.95)} ms`);
+  assert.ok(percentile(c.trips, 0.5) < 30, 'the clock gets through beside it');
+  const before = h.sound.length, raw = play(buf => s.pipe.send('audio', buf, 'host'), { size: 1920 });
+  await wait(500);
+  raw.stop();
+  assert.equal(h.sound.length, before);
+  assert.ok(s.pipe.dropped > 10);
+  assert.deepEqual(s.states, ['open']);
 });
 
 test('the last words before closing go out', async () => {

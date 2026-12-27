@@ -1,0 +1,57 @@
+/* The player window (stage.html). The room above belongs to the service's own player, untouched. Everything we have to say
+   stands below it: Chrome's question covers the upper part, so these words can still be read while it is open. */
+body {
+  display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100dvh; overflow: hidden;
+}
+
+.st-room { position: relative; min-height: 0; }
+.st-player { position: absolute; inset: 0; display: grid; align-items: center; }
+.st-player > div { height: 100%; }
+/* These two are cards of a fixed height, whatever room they get. */
+.st-player > [data-service=spotify] { height: min(100%, 352px); padding: 0 24px; }
+.st-player > [data-service=mixcloud] { height: min(100%, 180px); padding: 0 24px; }
+.st-player iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: normal; /* else a white ground on our dark page */ }
+
+/* Nothing on yet: five devices in the dark, waiting. They wake up together when the window is ready. */
+.st-idle {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 26px;
+  background: var(--bg);
+}
+.st-idle i {
+  width: 34px; height: 62px; border-radius: 8px; border: 1px solid var(--line-strong); opacity: .7;
+  transition: background .8s var(--ease), border-color .8s var(--ease), opacity .8s var(--ease);
+}
+.st-idle i:nth-child(3) { width: 104px; height: 66px; }
+.st-idle i:nth-child(1) { --device: #FF6B57; }
+.st-idle i:nth-child(2) { --device: #5AB8FF; }
+.st-idle i:nth-child(3) { --device: #E9E6DF; }
+.st-idle i:nth-child(4) { --device: #B8E04A; }
+.st-idle i:nth-child(5) { --device: #FF7AC6; }
+[data-phase=ready] .st-idle i { background: var(--device); border-color: var(--device); opacity: 1; animation: st-breathe 4s ease-in-out infinite; }
+[data-playing] .st-idle { display: none; }
+@keyframes st-breathe { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { [data-phase=ready] .st-idle i { animation: none; } }
+
+.st-foot {
+  display: flex; align-items: center; gap: 32px;
+  height: 116px; padding: 18px 28px;
+  background: var(--bg); border-top: 1px solid var(--line);
+}
+.st-now { flex: 1; min-width: 0; }
+.st-now h1 { font-size: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: 2px; }
+.st-now p { margin-top: 5px; color: var(--text-2); font-size: 16px; line-height: 1.4; }
+.st-now p:empty { display: none; }
+.st-foot .btn { flex: none; min-height: 52px; padding: 0 26px; font-size: 17px; }
+.st-foot .btn[hidden] { display: none; }
+.st-keep { flex: none; color: var(--text-2); font-size: 14px; line-height: 1.5; }
+
+/* While the person has to do something, only that counts. */
+body:not([data-phase=ready]) .st-keep { display: none; }
+body:not([data-phase=ready]) .st-now h1 { font-size: 28px; }
+
+/* Made narrow by hand: first what plays, then the rest. */
+@media (max-width: 720px) {
+  .st-foot { height: auto; flex-wrap: wrap; gap: 8px 24px; padding: 16px 20px; }
+  .st-now { flex-basis: 100%; }
+}

@@ -76,14 +76,15 @@ export function conduct({ mic, devices, now, onprogress = () => {}, signal }) {
         const from = CONTEXT * mic.rate / 1000;
         const hit = findChirp(part.samples, mic.rate, turn.kind, { from, to: from + turn.slot * mic.rate / 1000 });
         if (hit) heard.get(turn.device.id).push({ ms: part.msAt(hit.at) - turn.at, snr: hit.snr });
-        quietest = Math.min(quietest, bandLevel(part.samples, mic.rate));
+        // Before its time, so that a chirp which came through does not count as noise.
+        quietest = Math.min(quietest, bandLevel(part.samples.subarray(0, (CONTEXT + EARLY) * mic.rate / 1000), mic.rate));
       }
       if (analysed < turns.length) return;
 
       const results = Object.fromEntries(devices.map(d => [d.id, agree(heard.get(d.id))]));
       const missing = devices.filter(d => !results[d.id].heard);
-      // Nobody at all, twice, in a loud room: a second try would only take longer.
-      if (missing.length === devices.length && quietest > LOUD) throw new TuningError('too-noisy', 'It is too loud to hear the devices.');
+      // Nobody at all, not even once, in a loud room: a second try would only take longer.
+      if (devices.every(d => !heard.get(d.id).length) && quietest > LOUD) throw new TuningError('too-noisy', 'It is too loud to hear the devices.');
       if (missing.length && !retried) {
         retried = true;
         before = turns.length;
@@ -132,12 +133,13 @@ export function agree(hits) {
 // picture knows nothing of it. The earliest device is also the one whose browser told the truth about its speaker, so
 // its sound leaves at pts + delay for real and lips match.
 //
-// Devices that were not heard keep their trim. If there are any, and the room was tuned before, the group must not move
-// away from them: the heard ones line up where the middle one of them already is.
+// One device alone has nobody to be compared with, so its trim stays. Devices that were not heard keep theirs too. If there
+// are any, and the room was tuned before, the group must not move away from them: the heard ones line up where the middle
+// one of them already is.
 export function trimsFrom(results, currentTrims = {}) {
   const trims = { ...currentTrims };
   const heard = Object.keys(results).filter(id => results[id].heard);
-  if (!heard.length) return trims;
+  if (heard.length < 2) return trims;
   let line = Math.min(...heard.map(id => results[id].offsetMs));
   const tuned = Object.values(currentTrims).some(t => t);
   if (tuned && heard.length < Object.keys(results).length) {

@@ -19,6 +19,7 @@ import { webkit } from './webkit.mjs';
 import { compare, summary, trackOf } from './compare.mjs';
 import { clockOffset } from './clocks.mjs';
 import { site } from './site.mjs';
+import { endBy } from './deadline.mjs';
 
 const opt = Object.fromEntries(process.argv.slice(2).map(a => a.replace(/^--/, '').split('=')).map(([k, v]) => [k, v ?? true]));
 const SECONDS = +(opt.seconds || 8);
@@ -36,6 +37,7 @@ const freePort = () => new Promise(done => {
 const port = await freePort();
 const relay = spawn('python3', [fileURLToPath(new URL('../../relay/relay.py', import.meta.url)), '--host', '127.0.0.1', '--port', String(port)],
   { stdio: ['ignore', 'inherit', 'inherit'] });
+endBy(4 + SECONDS / 60, () => relay.kill());
 await sleep(700);
 const query = '&relay=' + encodeURIComponent(`ws://127.0.0.1:${port}/mqtt`);
 

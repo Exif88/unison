@@ -1,4 +1,4 @@
-export const VERSION = 1;
+export const VERSION = 2; // 2: every device can be the one that plays
 export const RATE = 48000;
 export const FRAME = 480; // 10 ms: short enough for films, long enough for Opus
 

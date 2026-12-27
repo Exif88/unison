@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Unison lab: page beside the stage</title>
+<button id="open">Open the stage</button> <button id="put">Put on window.link</button> <button id="here">Take what plays</button>
+<script type="module">
+// The page that opens the player window, for dev/test/stage.test.mjs. Uses createSource() the way the session does.
+import { createSource } from '../../js/audio/source.js';
+import { stage } from '../../js/stage/stage.js';
+
+window.stage = stage;
+window.states = [];
+window.changes = 0;
+window.ended = 0;
+window.error = null;
+stage.onstate = (state, problem) => states.push(problem ? `${state}:${problem}` : state);
+stage.resume();
+
+const ctx = new AudioContext({ sampleRate: 48000 });
+const ear = new AnalyserNode(ctx, { fftSize: 8192, smoothingTimeConstant: 0 });
+window.source = null;
+
+document.querySelector('#open').onclick = () => { ctx.resume(); stage.open().catch(e => { window.error = e.code; }); };
+const put = link => async () => {
+  ctx.resume();
+  window.error = null;
+  try {
+    const next = await createSource('stage', { ctx, link: link(), onended: () => { window.ended++; } });
+    window.source?.stop(); // the old one goes after the new one has come, like in the session
+    window.source = next;
+    next.oncontrols = () => { window.changes++; };
+    next.node.connect(ear);
+  } catch (e) { window.error = e.code || e.message; }
+};
+document.querySelector('#put').onclick = put(() => window.link);
+window.putOn = link => put(() => link)(); // without a click, as when a phone asks for it
+document.querySelector('#here').onclick = put(() => undefined);
+
+window.hear = () => {
+  const f = new Float32Array(ear.frequencyBinCount), t = new Float32Array(ear.fftSize);
+  ear.getFloatFrequencyData(f);
+  ear.getFloatTimeDomainData(t);
+  const peak = Math.max(...t);
+  return { hz: peak < 0.001 ? 0 : Math.round(f.indexOf(Math.max(...f)) * 48000 / ear.fftSize), peak: +peak.toFixed(3) };
+};
+window.look = () => {
+  const c = window.source?.controls;
+  return {
+    state: stage.state, problem: stage.problem, states: [...states], error: window.error, ended: window.ended, title: window.source?.title,
+    controls: c && { paused: c.paused, ended: c.ended, position: Math.round(c.position), duration: Math.round(c.duration), artist: c.artist, index: c.index, count: c.count, preview: c.preview, blocked: c.blocked },
+    video: !!window.source?.videoTrack, ...window.hear(),
+  };
+};
+// One frame of the picture the cinema would get.
+window.frame = async () => {
+  const track = window.source.videoTrack.clone();
+  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  const { value } = await reader.read();
+  const size = [value.displayWidth, value.displayHeight];
+  value.close();
+  track.stop();
+  return size;
+};
+</script>

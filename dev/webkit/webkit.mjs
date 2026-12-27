@@ -6,6 +6,9 @@
 //   await page.waitForFunction("unison.state.inSync", { timeout: 30_000, polling: 50 });
 //   await page.click('button'); await page.shot('dev/out/x.png'); page.log; await w.close();
 //
+// One thing a muted page does that no phone does: a media element (<audio>) gives Web Audio nothing any more after 4.5 s,
+// while it plays on. Not muted, it does. Contexts, worklets and AudioDecoder do not mind. So listen to elements early.
+//
 // Built on first use with the Mac's own clang; the program lands in dev/out/webkit/.
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';

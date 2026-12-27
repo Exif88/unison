@@ -1,0 +1,242 @@
+/* The two pieces every page has: the slab that says what plays and from whom (js/ui/now.js), and the sheet behind "Play
+   something from here" (js/ui/play-sheet.js). Both are filled with the colour of a device: the slab with the one that
+   plays, the sheet with the one in your hand. So a glance across the room tells who has the music. */
+
+.now [hidden], .now[hidden], .keys[hidden], .keys [hidden], .ps-sheet [hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ the slab, under the thumb */
+.now {
+  --ink: #0E0F11;
+  position: relative; isolation: isolate; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 10px; align-items: center;
+  padding: 16px max(20px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border-radius: 26px 26px 0 0; color: var(--on-device);
+}
+.now[data-who=none] { color: var(--text); }
+/* The colour itself. Wider than the slab, so it still covers the corners while it comes in at the slant of the notes. */
+.now-wash { position: absolute; inset: 0 -40%; z-index: -1; }
+.now-words { min-width: 0; }
+.now-title { font-size: 25px; font-weight: 690; letter-spacing: -.035em; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: .06em; }
+.now-from { display: flex; align-items: center; gap: 7px; height: 24px; font-size: 17px; font-weight: 520; white-space: nowrap; }
+.now-from span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.now-from .shape { --device: currentColor; position: relative; flex: none; width: 12px; height: 20px; }
+.now-from .shape-tablet { width: 17px; }
+.now-from .shape-laptop, .now-from .shape-desktop { width: 25px; }
+.now-from .shape i { position: absolute; left: 50%; top: 50%; margin: 0; box-shadow: none; transform: translate(-50%, -50%) scale(.6); }
+
+.now-acts { grid-column: 1 / -1; display: flex; gap: 8px; }
+.now-go, .now-more {
+  min-height: 60px; padding: 0 18px; border: 2px solid var(--ink); border-radius: 17px; background: none; color: var(--ink);
+  font-size: 18px; font-weight: 620; letter-spacing: -.01em; white-space: nowrap; transition: transform .15s var(--ease), background .15s;
+}
+.now-go { flex: 1; background: var(--ink); color: var(--text); }
+.now-go:active, .now-more:active { transform: scale(.98); }
+.now-more:hover { background: rgb(14 15 17 / .1); }
+.now-go:hover { background: #24272B; }
+.now :focus-visible { outline-color: currentColor; }
+.now .now-go:focus-visible { outline-color: var(--ink); }
+.now[data-who=none] .now-go { border-color: var(--text); background: var(--text); color: var(--ink); }
+.now[data-who=none] .now-go:hover { background: #fff; }
+.now[data-who=none] .now-more { border-color: var(--text-2); color: var(--text); }
+.now[data-who=none] .now-go:focus-visible { outline-color: var(--text); }
+.now-short { display: none; }
+.now canvas { display: none; }
+
+/* Play, pause, next, position. On the slab of a phone only the two one needs without looking. */
+.keys { display: flex; align-items: center; gap: 4px; }
+.keys button { display: grid; place-items: center; flex: none; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; }
+.keys .keys-play { background: var(--ink, var(--text)); color: var(--by, var(--bg)); }
+.keys button:active { transform: scale(.94); }
+.keys button:not(.keys-play):hover { background: rgb(128 128 128 / .22); }
+.keys-bar { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; align-items: center; gap: 12px; }
+
+@media (max-width: 640px) {
+  .now .keys-prev, .now .keys-bar { display: none; }
+  .taken .now-again { flex: 1; padding: 0 8px; background: var(--ink); color: var(--text); }
+  .taken .now-go { flex: 1; padding: 0 8px; background: none; color: var(--ink); }
+  .taken .now-go span { display: none; }
+  .taken .now-go .now-short { display: inline; }
+  .now.taken[data-who=none] .now-again { border-color: var(--text); background: var(--text); color: var(--ink); }
+  .now.taken[data-who=none] .now-go { border-color: var(--text-2); background: none; color: var(--text); }
+}
+
+/* Wider: words, keys and buttons beside each other. */
+@media (min-width: 641px) {
+  .now { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: clamp(20px, 3vw, 56px); padding-block: 20px max(20px, env(safe-area-inset-bottom)); }
+  .now-title { font-size: clamp(28px, 3.2vw, 46px); }
+  .now-title.long { font-size: clamp(22px, 2.2vw, 32px); }
+  .now-acts { grid-column: 3; }
+  .now-go { padding: 0 28px; }
+  .now-again { order: -1; }
+  .now .keys-bar { width: clamp(150px, 18vw, 280px); margin-left: 8px; }
+  .now .keys input[type=range] { --device: var(--ink); --line-strong: rgb(14 15 17 / .28); }
+  .now .keys input::-webkit-slider-thumb { background: var(--ink); }
+  .now .keys input::-moz-range-thumb { background: var(--ink); }
+}
+/* A tablet in the hand: one row, but only what fits into it. */
+@media (min-width: 641px) and (max-width: 999px) {
+  .now { column-gap: 20px; }
+  .sat .keys-prev, .sat .now .keys-bar { display: none; }
+  .now-go { padding: 0 24px; }
+  .sat .taken .now-go > span { display: none; }
+  .sat .taken .now-go .now-short { display: inline; }
+}
+
+/* ------------------------------------------------------------------ the sheet */
+.ps-sheet {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: none; color: var(--on-device); overflow: hidden;
+}
+.ps-sheet[open] { display: grid; align-items: end; justify-items: center; }
+.ps-sheet::backdrop { background: rgb(8 8 10 / .66); }
+.ps {
+  --ink: #0E0F11; --hair: rgb(14 15 17 / .22);
+  width: 100%; max-height: calc(100dvh - 12px); overflow-y: auto; overscroll-behavior: contain;
+  display: grid; gap: 16px; padding: 18px max(20px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border-radius: 26px 26px 0 0; background: var(--device); animation: ps-rise .34s var(--ease);
+}
+@keyframes ps-rise { from { transform: translateY(60%); opacity: 0; } }
+.ps :focus-visible { outline-color: var(--ink); }
+.ps h2:focus { outline: none; }
+.ps header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.ps h2 { font-size: 29px; font-weight: 720; letter-spacing: -.04em; line-height: 1.1; }
+.ps-takes { margin-top: 3px; font-size: 17px; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-round { display: grid; place-items: center; width: 48px; height: 48px; margin: -6px -6px 0 0; padding: 0; border: 0; border-radius: 50%; background: none; }
+.ps-round:hover { background: rgb(14 15 17 / .1); }
+
+.ps-link { position: relative; }
+.ps-link input {
+  display: block; width: 100%; height: 66px; padding: 0 104px 0 20px; border: 0; border-radius: 18px; outline: 0;
+  background: var(--ink); color: var(--text); font-size: 20px; font-weight: 550; text-overflow: ellipsis;
+}
+.ps-link input::placeholder { color: var(--text); opacity: 1; }
+.ps-link input:focus::placeholder { color: var(--text-2); }
+.ps-link input:focus-visible { box-shadow: 0 0 0 3px var(--device), 0 0 0 5px var(--ink); }
+.ps-paste {
+  position: absolute; right: 9px; top: 9px; height: 48px; min-width: 84px; padding: 0 16px; border: 0; border-radius: 12px;
+  background: var(--device); color: var(--ink); font-size: 17px; font-weight: 650;
+}
+.ps-paste:active { transform: scale(.97); }
+
+/* Whatever the sheet has to say lies in the same place, and there is room for the longest of it. */
+.ps-body { display: grid; min-height: 342px; }
+.ps-face { grid-area: 1 / 1; visibility: hidden; min-width: 0; }
+.ps-face.on { visibility: visible; }
+
+.ps-ways { display: grid; grid-auto-rows: minmax(62px, 1fr); }
+.ps-ways button {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr); align-content: center; align-items: center; margin: 0 -10px; padding: 6px 10px;
+  border: 0; border-radius: 12px; background: none; text-align: left; position: relative;
+}
+.ps-ways button::before { content: ''; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--hair); }
+.ps-ways button:hover { background: rgb(14 15 17 / .09); }
+.ps-ways .ico { grid-row: 1 / 3; justify-self: start; }
+.ps-ways b { font-size: 20px; font-weight: 660; letter-spacing: -.02em; line-height: 1.2; }
+.ps-ways button > span:last-child { font-size: 16px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* As high as the others leave it: more stations than fit are reached by scrolling, and the sheet keeps its size. */
+.ps-radio { height: 0; min-height: 100%; grid-auto-rows: 60px; margin: 0 -10px; padding: 0 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+.ps-radio button { grid-template-columns: minmax(0, 1fr); }
+.ps[data-busy] .ps-ways { opacity: .45; pointer-events: none; }
+
+.ps-found { display: flex; flex-direction: column; }
+.ps-found h3 { margin-top: 14px; font-size: clamp(46px, 14vw, 78px); font-weight: 750; letter-spacing: -.055em; line-height: .95; text-wrap: balance; }
+.ps-found[role=alert] h3 { font-size: clamp(34px, 9.6vw, 50px); letter-spacing: -.045em; line-height: 1; }
+.ps-found h3.long { font-size: clamp(30px, 8.4vw, 44px); letter-spacing: -.04em; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-found p { margin-top: 12px; font-size: 19px; font-weight: 520; line-height: 1.32; text-wrap: pretty; }
+/* The name of the song comes a moment later, so it has its line from the start. */
+.ps-found .ps-song { min-height: 1.32em; margin-top: 10px; font-weight: 660; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-where { display: flex; align-items: flex-start; gap: 12px; }
+.ps-where .shape { --device: var(--ink); flex: none; width: 40px; height: 27px; }
+.ps-where .shape i { box-shadow: none; }
+.ps-where .shape:not(.shape-laptop, .shape-desktop) { width: 22px; height: 34px; margin-top: -4px; }
+.ps-go {
+  display: grid; align-content: center; justify-items: center; min-height: 76px; margin-top: auto; padding: 8px 20px; border: 0; border-radius: 20px;
+  background: var(--ink); color: var(--device); transition: transform .15s var(--ease), opacity .2s;
+}
+.ps-do { display: grid; gap: 8px; margin-top: auto; }
+.ps-other { min-height: 54px; border: 2px solid var(--ink); border-radius: 18px; background: none; font-size: 19px; font-weight: 640; letter-spacing: -.02em; }
+.ps-other:hover { background: rgb(14 15 17 / .09); }
+/* The next thing to do is on another screen: that is what has to be read now. */
+.asks .ps-where { align-items: center; font-size: 27px; font-weight: 690; letter-spacing: -.03em; line-height: 1.12; }
+.ps-go b { font-size: 24px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; }
+.ps-go small { max-width: 100%; font-size: 16px; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-go:hover { background: #24272B; }
+.ps-go:active { transform: scale(.985); }
+.ps-go:disabled { background: none; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); cursor: default; transform: none; }
+
+@media (min-width: 641px) {
+  .ps-sheet[open] { align-items: center; }
+  .ps { width: 640px; max-height: calc(100dvh - 40px); padding: 26px 30px 28px; border-radius: 30px; gap: 20px; }
+  @keyframes ps-rise { from { transform: translateY(40px); opacity: 0; } }
+  .ps h2 { font-size: 36px; }
+  .ps-ways button { grid-template-columns: 50px auto minmax(0, 1fr); column-gap: 0; }
+  .ps-ways .ico { grid-row: auto; }
+  .ps-ways b { font-size: 21px; }
+  .ps-ways button > span:last-child { justify-self: end; padding-left: 20px; max-width: 100%; }
+  .ps-radio { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(58px, 1fr); column-gap: 32px; }
+  .ps-radio button { grid-template-columns: minmax(0, 1fr); }
+  .ps-radio button > span:last-child { justify-self: start; padding: 0; }
+}
+/* A phone on its side: the link on the left, everything else beside it. */
+@media (max-height: 520px) {
+  .ps { width: min(100%, 860px); height: calc(100dvh - 16px); max-height: none; grid-template: auto 1fr / 1fr 1.15fr; gap: 14px 24px; padding: 16px 22px; }
+  .ps header, .ps-link { grid-column: 1; }
+  .ps-body { grid-area: 1 / 2 / 3 / 3; min-height: 0; overflow-y: auto; }
+  .ps-face:not(.on) { display: none; }
+  .ps-ways .ico { grid-row: 1 / 3; }
+  .ps-ways { grid-auto-rows: minmax(50px, 1fr); }
+  .ps-ways button { grid-template-columns: 46px minmax(0, 1fr); }
+  .ps-ways.ps-radio button { grid-template-columns: minmax(0, 1fr); }
+  .ps-ways button > span:last-child { justify-self: start; padding: 0; }
+  .ps-found h3 { margin-top: 0; font-size: 46px; }
+  .ps-found p { margin-top: 10px; font-size: 17px; }
+  .ps-go { min-height: 64px; }
+}
+
+/* ------------------------------------------------------------------ somebody asks this computer to play */
+.ask {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0;
+  padding: clamp(24px, 5vw, 88px); background: var(--device); color: var(--on-device); overflow: auto;
+}
+.ask[open] { display: grid; grid-template-rows: auto 1fr auto; gap: clamp(12px, 2vh, 24px); animation: ask-in .5s cubic-bezier(.3, .7, .2, 1); }
+.ask::backdrop { background: rgb(8 8 10 / .66); }
+@keyframes ask-in { from { clip-path: polygon(0 0, 0 0, -60% 100%, -60% 100%); } to { clip-path: polygon(0 0, 160% 0, 100% 100%, -60% 100%); } }
+.ask :focus-visible { outline-color: var(--on-device); }
+.ask-who { display: flex; align-items: center; gap: 14px; font-size: clamp(24px, 3.2vw, 46px); font-weight: 620; letter-spacing: -.03em; line-height: 1.1; }
+.ask-who .shape { --device: currentColor; flex: none; }
+.ask-who .shape i { box-shadow: none; }
+.ask h2 {
+  align-self: center; font-size: clamp(56px, 13vw, 220px); font-weight: 760; letter-spacing: -.055em; line-height: 1; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.ask h2.long { font-size: clamp(40px, 7.4vw, 130px); -webkit-line-clamp: 3; letter-spacing: -.05em; }
+.ask-do { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 32px; }
+.ask-play {
+  flex: 0 1 min(100%, 42vw); min-width: 280px; min-height: clamp(84px, 14vh, 136px); padding: 0 40px; border: 0; border-radius: 30px; background: var(--on-device); color: var(--device);
+  font-size: clamp(34px, 4.4vw, 64px); font-weight: 730; letter-spacing: -.045em; transition: transform .15s var(--ease), background .15s;
+}
+.ask-play:hover { background: #24272B; }
+.ask-play:active { transform: scale(.985); }
+.ask-do p { flex: 1 1 200px; max-width: 24em; font-size: clamp(18px, 1.6vw, 23px); font-weight: 540; line-height: 1.3; }
+.ask-later { min-height: 56px; padding: 0 22px; border: 2px solid var(--on-device); border-radius: 17px; background: none; font-size: 18px; font-weight: 620; }
+.ask-later:hover { background: rgb(14 15 17 / .1); }
+
+/* The one step a computer can do for everybody, right where the devices come in. */
+.links { margin-top: 26px; flex: none; }
+.links > button { width: 100%; min-height: 58px; border: 2px solid var(--text); font-size: 18px; font-weight: 640; letter-spacing: -.015em; }
+.links div { display: flex; align-items: baseline; gap: 16px; margin-top: 10px; }
+.links p { flex: 1; color: var(--text-2); font-size: 16px; line-height: 1.35; text-wrap: pretty; }
+.links div button { flex: none; padding: 4px 0; border: 0; background: none; color: var(--text); font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-height: 760px) and (min-width: 1000px) { .links { margin-top: 14px; } .links > button { min-height: 50px; } .links div { margin-top: 6px; } }
+
+/* ------------------------------------------------------------------ lining up */
+.lineup[hidden], .lineup [hidden] { display: none !important; }
+.lineup-row { display: flex; gap: 8px; }
+.lineup .btn { flex: none; white-space: nowrap; }
+.lineup-go { position: relative; isolation: isolate; overflow: hidden; }
+/* How far it is, in the button itself. */
+.lineup-go > i { position: absolute; inset: 0; z-index: -1; background: var(--line-strong); transform: scaleX(0); transform-origin: left; transition: transform .3s linear; }
+.lineup.running .lineup-go { opacity: 1; }
+/* Two lines of words have their place, whatever stands here. */
+.lineup > p { height: 2.8em; margin-top: 9px; color: var(--text-2); font-size: 15px; line-height: 1.4; text-wrap: pretty; }
+.lineup.running > p, .lineup.over > p { color: var(--text); font-weight: 560; }

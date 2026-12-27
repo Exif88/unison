@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lab: a source chosen after the page was idle</title>
+<!-- node dev/lab.mjs dev/lab/session-idle.html --max=90
+     Chrome lets go of the sound card after 30 s of zeros. When it takes it back the context stands still, and what is
+     captured meanwhile gets wrong times. Two contexts wait side by side, one as js/session/engine.js builds it and one that
+     puts out nothing at all. Then both start to play. -->
+<script type="module">
+import { now, origin } from '../../js/time.js';
+import { buildEngine } from '../../js/session/engine.js';
+import { Clock } from '../../js/sync/clock.js';
+import { decodePacket } from '../../js/net/packet.js';
+
+const IDLE = +(new URLSearchParams(location.search).get('idle') || 40);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function make(isKept) {
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  await ctx.resume();
+  const { connect } = AudioNode.prototype;
+  if (!isKept) ConstantSourceNode.prototype.connect = () => {}; // leaves out what keeps the card
+  const engine = await buildEngine({ ctx, clock: Clock.identity(), high: () => -1 });
+  delete ConstantSourceNode.prototype.connect;
+  engine.delay = 200;
+  const stamp = () => { const s = ctx.getOutputTimestamp(); return origin + s.performanceTime - s.contextTime * 1000; };
+  await wait(3000);
+  const first = stamp();
+  return {
+    async run() {
+      const out = { cardMovedMs: +(stamp() - first).toFixed(1), starts: 0, firstPacketMs: 0 };
+      const chosen = now(), ages = [];
+      engine.studio.onpacket = ({ pcm }) => {
+        const p = decodePacket(pcm);
+        out.firstPacketMs ||= Math.round(now() - chosen);
+        if (p.flags & 1) out.starts++;
+        ages.push(now() - p.pts);
+        engine.player.push(pcm);
+      };
+      await engine.studio.open('test');
+      await wait(5000);
+      out.stoodStillMs = +(stamp() - first).toFixed(1);
+      out.ageMs = [Math.min(...ages), Math.max(...ages)].map(Math.round);
+      return out;
+    },
+  };
+}
+try {
+  const kept = await make(true), let_go = await make(false);
+  await wait(IDLE * 1000);
+  const [a, b] = await Promise.all([kept.run(), let_go.run()]);
+  window.done = { ok: a.starts === 1 && Math.abs(a.stoodStillMs) < 3, kept: a, letGo: b };
+} catch (e) { window.done = { ok: false, error: e.stack }; }
+</script>

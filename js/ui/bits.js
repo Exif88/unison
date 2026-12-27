@@ -1,4 +1,4 @@
-// Small shared pieces of the home and host views: making elements, icons, and the lit shape that stands for a device.
+// Small shared pieces of all views: making elements, icons, and the lit shape that stands for a device.
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -24,7 +24,6 @@ export function hide(el, hidden) {
 
 const PATHS = {
   tab: '<rect x="2.5" y="4" width="19" height="16" rx="2.4"/><path d="M2.5 9.500H10l1.500-5.500M14.500 6.800h4"/>',
-  computer: '<rect x="4" y="4.5" width="16" height="11" rx="1.6"/><path d="M2.5 19.5h19"/>',
   file: '<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
   test: '<path d="M3 12h3l2-6 3 12 3-9 2 3h5"/>',
@@ -37,6 +36,9 @@ const PATHS = {
   down: '<path d="m7 10 5 5 5-5"/>',
   minus: '<path d="M6 12h12"/>',
   plus: '<path d="M6 12h12M12 6v12"/>',
+  radio: '<circle cx="12" cy="12" r="1.800" fill="currentColor"/><path d="M8.300 15.700a5.200 5.200 0 0 1 0-7.400M15.700 8.300a5.200 5.200 0 0 1 0 7.400M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/>',
+  close: '<path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/>',
+  back: '<path d="M19 12H5.500M11 6l-6 6 6 6"/>',
 };
 
 export function icon(name, size = 24) {

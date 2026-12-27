@@ -111,12 +111,13 @@ export function makePipes({ delay = 30, spread = 30 } = {}) {
 }
 
 export function host(bus, more = {}) {
-  const h = { signal: bus.open('host', 'h'), log: [], peers: new Map(), control: [] };
+  const h = { signal: bus.open('host', 'h'), log: [], peers: new Map(), control: [], heard: [] }; // heard = [id, seq] of sound that came up
   h.hub = new HostHub({ signal: h.signal, iceServers: [], room: 'K7MX2P', id: 'h', relay: null, ...more });
   h.hub.onjoin = p => {
     h.log.push('join ' + p.id);
     h.peers.set(p.id, p);
     p.oncontrol = o => { h.control.push(o); if (o.echo !== false) p.send({ echo: o }); };
+    p.onaudio = buf => h.heard.push([p.id, decodePacket(buf).seq]);
   };
   h.hub.onleave = (p, why) => {
     h.log.push('leave ' + p.id + ' ' + why);
@@ -160,6 +161,13 @@ export function startPlaying(h, bytes) {
     const ids = [...h.peers.keys()];
     run.refused += ids.length - h.hub.sendAudio(buf, ids);
   };
+  return run;
+}
+// One of the satellites plays: its sound goes up to the host.
+export function startPlayingUp(s, bytes) {
+  const data = new Uint8Array(bytes);
+  const run = { sent: 0, refused: 0 };
+  onbeat = () => { if (!s.link.sendAudio(encodePacket({ seq: run.sent++, pts: now(), frames: 480, data }, { codec: 1 }))) run.refused++; };
   return run;
 }
 export async function stopPlaying() { onbeat = null; await wait(500); }

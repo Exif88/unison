@@ -545,6 +545,7 @@ function weigh(p, room) {
   let wave = 0;
   for (let d = Math.round(0.8 * per); d < 3 * per; d++) wave = Math.max(wave, Math.hypot(z.re[at + d], z.im[at + d]) / self);
   p.own = own / noise;
+  p.wave = wave;
   p.rival = Math.max(other / own, wave);
   p.margin = p.own ** 2 * (1 - Math.min(1, p.rival) ** 2);
   p.steady = steady(p, room);
@@ -575,8 +576,19 @@ function steady(p, room) {
 
 // ---- who is who --------------------------------------------------------------------------------------------------
 
-const PRESENT = 6;   // standard deviations by which a part has to get weaker when a device falls silent
+const PRESENT = 4;   // standard deviations by which a part has to get weaker when a device falls silent...
+// The next three were picked from 660 names given in simulated rooms: 237 pass all of them, 2 of those were wrong. Without
+// them 90 were.
+const CERTAIN = 10;  // ...and by so many nobody needs to doubt it,
+const WITH_ALL = 3;  // or by so many where the loudest device begins: then it is in line with it. In simulated rooms, 48 devices that
+                     // could not be silenced never got beyond 1.4 there; of 192 that could, three in four got beyond 2.9
+const AUDIBLE = 45;  // if the loudest part stands out this much
+const TONAL = 0.14;  // and the music resembles itself no more than this a few ms later
 const DIRECT = 0.4;  // a device's first sound may be this weak against its loudest wall
+const LEAST = 0.03;  // no amount is known better than this
+const TOO = 2.5;     // standard deviations by which the part at an earlier first sound has to get weaker too
+const HINT = 2;      // less than this is no trace of a device
+const MOVING = 0.25; // of a part
 const LEFT = 0.3;    // what no silence took away and is this strong against the loudest device plays by itself
 
 // The same kind of recording, but in some stretches of it one device was silent. turns: [{ id, from, to }] in ms of the
@@ -585,7 +597,7 @@ const LEFT = 0.3;    // what no silence took away and is this strong against the
 export function tellApart({ mic, ref, rate, turns }) {
   const loud = loudness(mic), ids = turns.filter(t => t.id !== null).map(t => t.id);
   const nothing = why => ({
-    parts: ids.map(id => ({ id, ms: null, level: 0, confidence: 0, heard: false })), others: [], spreadMs: 0, clear: false, why, noise: loud,
+    parts: ids.map(id => ({ id, ms: null, level: 0, confidence: 0, heard: false, why })), others: [], spreadMs: 0, clear: false, why, noise: loud,
   });
   const s = prepare(mic, ref, rate);
   if (!s) return nothing('silent');
@@ -615,7 +627,10 @@ export function tellApart({ mic, ref, rate, turns }) {
       if (e[i] > 0.7 * best && e[i] > SEEN * usual && e[i] > OUT * around(i) && e[i] >= highest(e, i - wide, i + wide + 1)) hidden.push(i);
     }
   }
-  if (hidden.length) whole.take(hidden);
+  if (hidden.length) {
+    whole.take(hidden);
+    for (const { room } of zones) { room.taps = whole.taps; room.h = whole.h.slice(); room.fit(); }
+  }
 
   // How much of each part is there in each stretch.
   const found = peaks(whole).sort((a, b) => b.size - a.size).slice(0, 16).sort((a, b) => a.ms - b.ms);
@@ -624,7 +639,8 @@ export function tellApart({ mic, ref, rate, turns }) {
     let g = found.findLastIndex(p => t >= p.place - BEFORE * per);
     groups[Math.max(0, g)][k] = whole.h[k];
   });
-  for (const z of zones) z.much = amounts(whole.taps, groups, z.room);
+  const sounds = groups.map(h => sound(whole, h));
+  for (const z of zones) z.much = amounts(sounds, z.room);
   // And from that, whose it is: never less than nothing, and together what is there when everybody plays.
   const share = found.map((_, p) => {
     const x = new Float64Array(single.length + 1); // everybody else, then one for each device
@@ -645,17 +661,61 @@ export function tellApart({ mic, ref, rate, turns }) {
     return x;
   });
 
-  const parts = [], doubts = new Set();
-  single.forEach(({ id, much }, j) => {
+  // Nobody's silence explains it: somebody came, left or changed place while we listened. Then no name is safe, because a
+  // device that left looks like one that somebody else took along.
+  const loudest = found.reduce((a, p) => p.size > a.size ? p : a);
+  const moving = found.some((p, i) => p.size > MOVING * loudest.size && zones.some(z => {
+    const { g, sd } = z.much[i], told = share[i].reduce((a, v) => a + v, 0) - (z.id === null ? 0 : share[i][single.indexOf(z) + 1]);
+    return Math.abs(g - told) > Math.max(MOVING, 3 * sd);
+  }));
+
+  // Music that repeats to the sample: then every time in here may be a beat off, for everybody alike or not.
+  weigh(loudest, whole);
+  const repeats = loudest.rival >= RIVAL || loudest.wave > TONAL, trust = (repeats || moving ? 0.3 : 1) * Math.min(1, loudest.own / AUDIBLE);
+  // Where the loudest begins: its first strong sound, not a wall that happens to be louder.
+  const front = found.find(p => p.ms <= loudest.ms && loudest.ms - p.ms < ALONG_MS && p.size > DIRECT * loudest.size);
+  const parts = [], doubts = new Set(moving ? ['moving'] : repeats ? ['repeats'] : []);
+  single.forEach(({ id, room, much }, j) => {
     const others = zones.filter(z => z.id !== id);
-    const mine = found.map((p, i) => ({ ...p, size: p.size * share[i][j + 1], sure: share[i][j + 1] / Math.sqrt(much[i].sd ** 2 + 1 / others.reduce((a, z) => a + z.much[i].sd ** -2, 0)) }));
-    const top = mine.filter(p => p.sure > PRESENT).sort((a, b) => b.size - a.size)[0];
-    if (!top) { doubts.add('unheard'); parts.push({ id, ms: null, level: 0, confidence: 0, heard: false }); return; }
-    const first = mine.find(p => p.size > DIRECT * top.size && p.sure > PRESENT * 0.6 && top.ms - p.ms < ALONG_MS);
-    weigh(first, whole);
-    const confidence = Math.min(1, top.sure / (2 * PRESENT)) * (first.rival < RIVAL ? 1 : 0.3);
-    if (first.rival >= RIVAL) doubts.add('repeats'); else if (confidence < 1) doubts.add('noisy');
-    parts.push({ id, ms: first.ms, level: loud * first.size, confidence, heard: true });
+    const mine = found.map((p, i) => ({ ...p, size: p.size * share[i][j + 1], own: share[i][j + 1] / share[i].reduce((a, v) => a + v, 1e-9), sure: share[i][j + 1] / Math.sqrt(much[i].sd ** 2 + 1 / others.reduce((a, z) => a + z.much[i].sd ** -2, 0)) }));
+    // Weak, but where the loudest one begins, and no trace of it anywhere else: that will do too.
+    const common = mine.find(p => p.place === front.place && p.sure > WITH_ALL && !mine.some(q => q.sure > HINT && Math.abs(q.ms - p.ms) > 1));
+    const top = mine.filter(p => p.sure > PRESENT).sort((a, b) => b.size - a.size)[0] || common;
+    if (!top) {
+      const why = moving ? 'moving' : mine.some(p => p.sure > HINT) ? 'noisy' : 'unheard'; // a trace of it, or nothing at all
+      doubts.add(why);
+      parts.push({ id, ms: null, level: 0, confidence: 0, heard: false, why });
+      return;
+    }
+    // Its loudest part may be a wall of its own, while its first sound falls together with somebody else's and hardly shows
+    // there. The difference between the stretch with everybody and the one without this device is only this device.
+    const only = peaks({ taps: whole.taps, h: full.room.h.map((v, k) => v - room.h[k]), n, from: whole.from, per });
+    // In a part that several share, it also has the device's own time. In one of its own, the part itself is more exact.
+    const near = top.own < 0.7 && only.filter(p => Math.abs(p.ms - top.ms) < 0.9).sort((a, b) => b.size - a.size)[0] || top;
+    const belongs = p => {
+      const extra = full.room.h.map((v, k) => whole.taps[k] > p.place - BEFORE * per && whole.taps[k] < p.place + 0.9 * per ? v - room.h[k] : 0);
+      const there = z => amounts([...sounds, sound(whole, extra)], z.room).at(-1), me = there({ room }), rest = others.filter(z => z !== full).map(there);
+      const more = rest.reduce((s, x) => s + x.g, 0) / rest.length - me.g;
+      return more > 0.6 && more > 3 * Math.hypot(me.sd, Math.sqrt(rest.reduce((s, x) => s + x.sd ** 2, 0)) / rest.length);
+    };
+    // Earlier ones: a first sound if that part really got weaker without the device. Otherwise the difference may only show
+    // how much a loud neighbour happened to vary. Then the other stretches say whether it belongs there.
+    const earlier = only.filter(p => p.ms < near.ms - 0.9 && near.ms - p.ms < ALONG_MS && p.size >= DIRECT * near.size);
+    const weaker = p => mine.some(q => Math.abs(q.ms - p.ms) < 0.9 && q.sure > TOO);
+    const first = earlier.find(weaker) || near;
+    const doubtful = earlier.filter(p => p.ms < first.ms), likely = doubtful.find(belongs);
+    // No device is in two places. The other one belongs to somebody who left when this one fell silent.
+    const torn = mine.some(p => p.sure > PRESENT && p.size > DIRECT * top.size && (p.ms < first.ms - 3 || p.ms > first.ms + ALONG_MS));
+    const confidence = (Math.abs(first.ms - front.ms) < 1 ? 1 : Math.min(1, top.sure / CERTAIN)) * trust * (torn ? 0.3 : doubtful.length ? 0.5 : 1);
+    const why = moving || torn ? 'moving' : repeats ? 'repeats' : doubtful.length ? 'echo' : confidence < 1 ? 'noisy' : '';
+    if (why) doubts.add(why);
+    // How this device sounds here, its walls included: enough to find it again without silencing anybody.
+    const begin = Math.round(first.place - 2 * per), print = new Float32Array(Math.round((2 + ALONG_MS) * per));
+    whole.taps.forEach((t, k) => {
+      const at = t - begin, g = groups.findIndex(h => h[k]);
+      if (at >= 0 && at < print.length && g >= 0) print[at] = whole.h[k] * share[g][j + 1];
+    });
+    parts.push({ id, ms: first.ms, level: loud * first.size, confidence, heard: true, why, maybe: doubtful.length ? likely?.ms ?? null : first.ms, print });
   });
   const heard = parts.filter(p => p.heard), at = heard.map(p => p.ms), strongest = Math.max(...heard.map(p => p.level)) / loud;
   const alone = [];
@@ -668,18 +728,162 @@ export function tellApart({ mic, ref, rate, turns }) {
   };
 }
 
-// Least squares again, but with one number for each group of taps: { g, sd }, 1 = as much as in the whole recording.
-function amounts(taps, groups, room) {
-  const n = groups.length, like = groups.map(h => room.apply(taps, h));
-  const m = like.map(y => groups.map(h => h.reduce((a, v, k) => a + v * y[k], 0)));
-  const v = groups.map(h => h.reduce((a, x, k) => a + x * room.all.re[taps[k]], 0));
-  const top = Math.max(...m.map((r, i) => r[i]));
-  // Gauss-Jordan on [m | v | 1]
-  const rows = m.map((r, i) => [...r.map((x, j) => (x + m[j][i]) / 2 + (i === j ? 1e-4 * top : 0)), v[i], ...groups.map((_, j) => +(i === j))]);
-  for (let i = 0; i < n; i++) {
-    const d = rows[i][i];
-    for (let k = 0; k < rows[i].length; k++) rows[i][k] /= d;
-    for (let j = 0; j < n; j++) if (j !== i) { const f = rows[j][i]; if (f) for (let k = 0; k < rows[j].length; k++) rows[j][k] -= f * rows[i][k]; }
+// What a group of taps sounds like: the music, sent through them.
+function sound({ s: { ref }, taps, from }, h) {
+  const out = new Float64Array(ref.length);
+  taps.forEach((t, k) => {
+    if (!h[k]) return;
+    const lag = t + from;
+    for (let i = Math.max(0, lag), end = Math.min(out.length, ref.length + lag); i < end; i++) out[i] += h[k] * ref[i - lag];
+  });
+  return out;
+}
+
+// How much of each sound there is in a stretch: { g, sd }, 1 = as much as in the whole recording. Least squares, one number
+// for each. How far they can be trusted comes from the stretch itself: a piece of it is left out, each once, and what the
+// numbers do then is their uncertainty. No formula knows how much a room and a song move around.
+const PIECE = 0.115; // s
+function amounts(sounds, { s: { mic, rate }, w }) {
+  const n = sounds.length, long = Math.round(PIECE * rate), all = { m: new Float64Array(n * n), v: new Float64Array(n) }, pieces = [];
+  for (let at = 0; at < mic.length; at += long) {
+    const end = Math.min(mic.length, at + long);
+    let used = 0;
+    for (let i = at; i < end; i++) used += w[i];
+    if (!used) continue;
+    const m = new Float64Array(n * n), v = new Float64Array(n);
+    for (let p = 0; p < n; p++) {
+      const x = sounds[p];
+      for (let i = at; i < end; i++) v[p] += w[i] * x[i] * mic[i];
+      for (let q = 0; q <= p; q++) {
+        const y = sounds[q];
+        let sum = 0;
+        for (let i = at; i < end; i++) sum += w[i] * x[i] * y[i];
+        m[p * n + q] = m[q * n + p] = sum;
+      }
+    }
+    pieces.push({ m, v });
+    for (let k = 0; k < n * n; k++) all.m[k] += m[k];
+    for (let k = 0; k < n; k++) all.v[k] += v[k];
   }
-  return rows.map((r, i) => ({ g: r[n], sd: room.noise * Math.sqrt(Math.max(1e-12, r[n + 1 + i])) }));
+  const g = settle(all.m, all.v);
+  const each = pieces.map(({ m, v }) => settle(all.m.map((x, k) => x - m[k]), all.v.map((x, k) => x - v[k])));
+  return Array.from(g, (value, p) => {
+    const mean = each.reduce((s, x) => s + x[p], 0) / each.length;
+    const spread = each.reduce((s, x) => s + (x[p] - mean) ** 2, 0) * (each.length - 1) / each.length;
+    return { g: value, sd: each.length > 1 ? Math.hypot(Math.sqrt(spread), LEAST) : 9 };
+  });
+}
+
+// Solves m · x = v.
+function settle(m, v) {
+  const n = v.length, rows = Array.from(v, (x, i) => [...m.subarray(i * n, i * n + n), x]);
+  const top = Math.max(1e-12, ...rows.map((r, i) => r[i]));
+  rows.forEach((r, i) => { r[i] += 1e-3 * top; });
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const f = rows[j][i] / rows[i][i];
+      if (f) for (let k = i; k <= n; k++) rows[j][k] -= f * rows[i][k];
+    }
+  }
+  const x = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = rows[i][n];
+    for (let k = i + 1; k < n; k++) sum -= rows[i][k] * x[k];
+    x[i] = sum / rows[i][i];
+  }
+  return x;
+}
+
+const SAME = 0.7;    // ms two answers may differ
+
+// Two answers about the same room, the second one with those who were not certain in the first. The microphone's lag is
+// another one each time. It is known when one device is certain in both, or when two agree on it. What was only weak becomes
+// certain when both say the same: also an earlier, doubtful first sound, but not the wall behind it, which is in the same
+// place twice.
+export function merge(first, second) {
+  const again = new Map(second.parts.map(p => [p.id, p]));
+  const both = first.parts.filter(p => p.heard && again.get(p.id)?.heard).map(p => ({ p, q: again.get(p.id), lag: again.get(p.id).ms - p.ms }));
+  const fixed = both.find(b => b.p.confidence === 1 && b.q.confidence === 1);
+  const friends = b => both.filter(c => Math.abs(c.lag - b.lag) < SAME);
+  const most = both.reduce((a, b) => !a || friends(b).length > friends(a).length ? b : a, null);
+  const measure = fixed || (most && friends(most).length > 1 ? most : null);
+  const certain = r => r.parts.filter(p => p.confidence === 1).length;
+  if (!measure) return second.parts.length === first.parts.length && certain(second) > certain(first) ? second : first;
+  const { lag } = measure;
+  const parts = first.parts.map(p => {
+    const b = both.find(c => c.p === p), q = again.get(p.id);
+    if (!q?.heard || p.confidence === 1 && q.confidence < 1) return p;
+    const here = { ...q, ms: q.ms - lag };
+    if (p.confidence === 1) return Math.abs(here.ms - p.ms) > 1 ? { ...p, confidence: 0.3, why: 'moving' } : p;
+    if (q.confidence === 1) return here;
+    const weak = r => r.why === 'noisy' || r.why === 'echo', off = q.maybe - lag - p.maybe;
+    if (b && weak(p) && weak(q) && p.maybe !== null && q.maybe !== null && Math.abs(off) < SAME) return { ...p, ms: p.maybe + off / 2, confidence: 1, why: '' };
+    return p.confidence >= q.confidence ? p : here;
+  });
+  const at = parts.filter(p => p.confidence === 1).map(p => p.ms), open = parts.find(p => p.why);
+  return { ...first, parts, spreadMs: at.length ? Math.max(...at) - Math.min(...at) : 0, clear: !open, why: open?.why || '' };
+}
+
+// ---- finding them again ------------------------------------------------------------------------------------------
+
+const TOGETHER_MS = 250; // everybody may have moved by this much, all alike: the microphone's lag is another one each time
+const DRIFT_MS = 12;     // and each device by this much on its own
+const FIT = 0.6;         // of all that can be explained in the new recording, the known devices must explain this much
+
+// Everybody plays, and it is known how each one sounds here. devices: [{ id, ms, print }] as from tellApart, but ms =
+// where each should be now. The recording is rebuilt from the prints, moved until they fit best.
+// Returns { parts: [{ id, ms }], spreadMs, clear, why }, ms = where each really is, up to what is the same for all.
+export function findAgain({ mic, ref, rate, devices }) {
+  const nothing = why => ({ parts: [], spreadMs: 0, clear: false, why });
+  const s = prepare(mic, ref, rate);
+  if (!s) return nothing('silent');
+  const room = rebuild(s);
+  if (!room) return nothing('unheard');
+  const { per, from, all } = room, count = devices.length, far = Math.round(TOGETHER_MS * per), near = Math.round(DRIFT_MS * per);
+  const places = devices.map(d => (d.ms - 2) * per - from), base = places.map(Math.round);
+  const prints = devices.map(d => Array.from(d.print, (v, k) => ({ v, k })).filter(t => t.v));
+
+  // What each print explains of the recording, for every way it may have moved.
+  const alone = prints.map((print, i) => Float64Array.from({ length: 2 * (far + near) + 1 }, (_, d) => {
+    let sum = 0;
+    for (const { v, k } of print) sum += v * (all.re[base[i] + k + d - far - near] || 0);
+    return sum;
+  }));
+  // What two of them explain twice, by how much j has moved against i.
+  const z = room.like(base[0] + Math.round(2 * per)), wide = 2 * near;
+  const shared = prints.map((pi, i) => prints.map((pj, j) => {
+    const reach = devices[j].print.length + devices[i].print.length + 2 * wide, y = new Float64Array(reach);
+    const first = -devices[j].print.length - wide; // y[q]: what j does to the comparison at place base[j] + q + first
+    for (const { v, k } of pj) for (let q = 0; q < reach; q++) y[q] += v * (z.re[MARGIN + z.at + q + first - k] || 0);
+    return Float64Array.from({ length: 2 * wide + 1 }, (_, d) => {
+      let sum = 0;
+      for (const { v, k } of pi) sum += v * (y[base[i] + k - base[j] - (d - wide) - first] || 0);
+      return sum;
+    });
+  }));
+  const explained = at => {
+    const m = new Float64Array(count * count), v = at.map((d, i) => alone[i][d + far + near]);
+    for (let i = 0; i < count; i++) for (let j = 0; j < count; j++) m[i * count + j] = (shared[i][j][at[j] - at[i] + wide] + shared[j][i][at[i] - at[j] + wide]) / 2;
+    const g = settle(m, v);
+    return g.every(x => x > 0) ? g.reduce((sum, x, i) => sum + x * v[i], 0) : 0;
+  };
+
+  let at = null, most = 0;
+  for (let d = -far; d <= far; d++) { const e = explained(devices.map(() => d)); if (e > most) { most = e; at = devices.map(() => d); } }
+  if (!at) return nothing('unheard');
+  const middle = at[0];
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < count; i++) {
+      for (let d = middle - near; d <= middle + near; d++) {
+        const e = explained(at.with(i, d));
+        if (e > most) { most = e; at = at.with(i, d); }
+      }
+    }
+  }
+  const parts = devices.map(({ id }, i) => {
+    const l = explained(at.with(i, Math.max(middle - near, at[i] - 1))), r = explained(at.with(i, Math.min(middle + near, at[i] + 1))), bend = l - 2 * most + r;
+    return { id, ms: devices[i].ms + (at[i] + base[i] - places[i] + (bend < 0 ? 0.5 * (l - r) / bend : 0)) / per };
+  });
+  const ms = parts.map(p => p.ms), clear = most > FIT * room.share * room.whole;
+  return { parts, spreadMs: Math.max(...ms) - Math.min(...ms), clear, why: clear ? '' : 'noisy', fit: most / (room.share * room.whole) };
 }

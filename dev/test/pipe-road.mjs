@@ -9,8 +9,8 @@ import { now } from '../../js/time.js';
 const RELAY = fileURLToPath(new URL('../../relay/relay.py', import.meta.url));
 export const wait = ms => new Promise(r => setTimeout(r, ms));
 
-export async function startRelay(port = 0, args = []) {
-  const child = spawn(process.env.PYTHON || 'python3', [RELAY, '--port', String(port), ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+export async function startRelay(port = 0, args = [], file = RELAY) {
+  const child = spawn(process.env.PYTHON || 'python3', [file instanceof URL ? fileURLToPath(file) : file, '--port', String(port), ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
   const [line] = await once(child.stdout, 'data');
   const at = +/:(\d+)\s*$/.exec(line)[1];
   return {

@@ -193,18 +193,10 @@ test('a device getting into step stands out, and stops doing so', async () => {
   assert.equal(await apart(), 0);
 });
 
-test('says who is not tuned yet, and how far ahead the original is', async () => {
+test('says who is not tuned yet, in surround the place', async () => {
   await open('n=3&states=ok');
   const what = async () => (await discs()).map(d => d.what);
-  assert.deepEqual(await what(), ['Not tuned yet', '', ''], 'the tuned ones need no words');
-  await page.evaluate(() => {
-    session.setDevice('d0', { original: true, muted: true });
-    map.update(session.state.devices, { layout: 'party', ahead: 350 });
-  });
-  assert.deepEqual(await what(), ['350 ms ahead', '', '']);
-  await page.evaluate(() => map.update(session.state.devices, { layout: 'surround', ahead: 0 }));
-  assert.deepEqual(await what(), ['Volume at zero', 'Left', 'Right']);
-  await page.evaluate(() => session.setDevice('d0', { original: false, muted: false }));
+  assert.deepEqual(await what(), ['Not lined up yet', '', ''], 'the tuned ones need no words');
   await page.evaluate(() => map.update(session.state.devices, { layout: 'surround' }));
   assert.deepEqual(await what(), ['Middle', 'Left', 'Right'], 'in surround the place matters more');
 });

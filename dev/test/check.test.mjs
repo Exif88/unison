@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closeGaps, listen, tellApart } from '../../js/sync/arrivals.js';
+import { closeGaps, findAgain, listen, merge, tellApart } from '../../js/sync/arrivals.js';
 import { trimsFromCheck } from '../../js/sync/check.js';
 import { SOUNDS, SPEAKERS, playRoom, random, speakersAt } from './check-room.mjs';
 
@@ -53,13 +53,14 @@ test('nothing playing, nothing heard, one long tone, a machine that repeats to t
 });
 
 // Devices in one room, one after the other silent for a moment. `word`: how long the message takes, in ms.
-function takeTurns({ seed, sound, devices, extra = [], word = rnd => rnd.range(60, 650) }) {
-  const rnd = random(seed), BASE = 1800, HOLD = 1400;
+function takeTurns({ seed, sound, devices, extra = [], left = null, word = rnd => rnd.range(60, 650) }) {
+  const rnd = random(seed), BASE = 1600, HOLD = 1700;
   const turns = [{ id: null, from: 0, to: BASE }];
   const speakers = devices.map(({ id, ...s }, i) => {
     const told = BASE + i * HOLD, off = told + word(rnd), back = told + HOLD + word(rnd);
     turns.push({ id, from: told + 750, to: told + HOLD });
-    return { ...s, on: t => t < off || t > back ? 1 : 0 };
+    const end = left?.id === id ? left.at : Infinity;
+    return { ...s, on: t => (t < off || t > back) && t < end ? 1 : 0 };
   });
   return tellApart({ ...playRoom({ rnd, sound, speakers: [...speakers, ...extra], ppm: 50, seconds: (BASE + devices.length * HOLD + 100) / 1000 }), turns });
 }
@@ -82,9 +83,60 @@ test('who is who: somebody who does not sound is not heard, the other one is', (
     { id: 'a', ms: 300, gain: 0.5, speaker: SPEAKERS.laptop, room }, { id: 'b', ms: 340, gain: 0, speaker: SPEAKERS.phone, room },
   ] });
   assert.ok(r.parts[0].heard && near(r.parts[0].ms, 300, 0.5), JSON.stringify(r.parts[0]));
-  assert.deepEqual(r.parts[1], { id: 'b', ms: null, level: 0, confidence: 0, heard: false });
+  assert.deepEqual(r.parts[1], { id: 'b', ms: null, level: 0, confidence: 0, heard: false, why: 'unheard' });
   assert.equal(r.clear, false);
   assert.equal(r.why, 'unheard');
+});
+
+test('who is who: already in line is a clear answer, and a small number', t => {
+  const speakers = [SPEAKERS.laptop, SPEAKERS.phone, SPEAKERS.bluetooth];
+  const listenOnce = seed => takeTurns({ seed, sound: SOUNDS.beat, devices: speakers.map((speaker, i) => ({ id: 'd' + i, ms: 60 + 0.2 * i, gain: 0.5, speaker, room, walls: 30 + i })) });
+  const r = merge(listenOnce(8), listenOnce(9));
+  t.diagnostic(r.parts.map(p => `${p.id} ${p.ms?.toFixed(2)} (${p.confidence.toFixed(2)})`).join(', '));
+  assert.ok(r.clear && r.spreadMs < 0.8, JSON.stringify({ why: r.why, spreadMs: r.spreadMs }));
+});
+
+test('who is who with four: one muted by its owner, one that leaves in the middle', t => {
+  const four = [[60, SPEAKERS.laptop], [66, SPEAKERS.phone], [90, SPEAKERS.phone], [140, SPEAKERS.bluetooth]];
+  for (const left of [900, 3400, 5200, 7000]) {
+    const r = takeTurns({ seed: 12, sound: SOUNDS.beat, left: { id: 'd2', at: left }, devices: four.map(([ms, speaker], i) => ({ id: 'd' + i, ms, gain: i === 1 ? 0 : 0.5, speaker, room })) });
+    t.diagnostic(`left at ${left} ms: ${r.why}, ` + r.parts.map(p => `${p.id} ${p.ms?.toFixed(2)} (${p.confidence.toFixed(2)})`).join(', '));
+    assert.equal(r.clear, false);
+    for (const [i, p] of r.parts.entries()) if (p.confidence === 1) assert.ok(near(p.ms, four[i][0], 1), `left at ${left}: ${p.id} at ${p.ms}`);
+    assert.ok(r.parts[1].confidence < 1, 'the muted one');
+  }
+});
+
+test('two answers: a certain one counts, two weak ones that agree count, a wall does not become a speaker', () => {
+  const part = (id, ms, why = '', maybe = ms) => ({ id, ms, why, maybe, heard: true, confidence: why ? 0.5 : 1, level: 0.1 });
+  const ask = (a, b) => merge({ parts: a, others: [], clear: false }, { parts: b });
+  // The second time the microphone is 8 ms later.
+  let r = ask([part('a', 50), part('b', 61, 'noisy'), part('c', 80, 'noisy')], [part('a', 58), part('b', 69.2, 'noisy'), part('c', 97, 'noisy')]);
+  assert.deepEqual(r.parts.map(p => p.confidence), [1, 1, 0.5]);
+  assert.ok(near(r.parts[1].ms, 61.1, 0.01) && !r.clear && r.why === 'noisy');
+  r = ask([part('a', 50), part('b', 61, 'echo', 50.5)], [part('a', 58), part('b', 69, 'echo', 58.4)]);
+  assert.ok(r.clear && near(r.parts[1].ms, 50.45, 0.01), JSON.stringify(r.parts[1]));
+  r = ask([part('a', 50), part('b', 61, 'noisy')], [part('a', 58), part('b', 58.3)]);
+  assert.ok(r.clear && near(r.spreadMs, 0.3, 0.01));
+  // Nothing to measure by: the two are not mixed.
+  r = ask([part('a', 50, 'noisy'), part('b', 61)], [part('a', 90), part('b', 75, 'noisy')]);
+  assert.deepEqual(r.parts.map(p => p.ms), [50, 61]);
+  // Certain both times, but not in the same place.
+  r = ask([part('a', 50), part('b', 61), part('c', 70, 'noisy')], [part('a', 58), part('b', 72), part('c', 78)]);
+  assert.equal(r.parts[1].why, 'moving');
+});
+
+test('found again without silencing anybody, whatever the microphone\'s lag is now', t => {
+  const speakers = [SPEAKERS.laptop, SPEAKERS.phone].map((speaker, i) => ({ id: 'd' + i, ms: 60 + 9 * i, gain: 0.5, speaker, room, walls: 70 + i }));
+  const who = takeTurns({ seed: 14, sound: SOUNDS.beat, devices: speakers });
+  assert.ok(who.clear, who.why);
+  for (const [lag, off] of [[-7, 0], [12, 0.4], [5, 2.5]]) {
+    // Moved into line, and the second one missed it by `off`.
+    const now = speakers.map((s, i) => ({ ...s, ms: 60 + lag + i * off }));
+    const r = findAgain({ ...playRoom({ rnd: random(15), sound: SOUNDS.beat, speakers: now, seconds: 3 }), devices: who.parts.map(p => ({ id: p.id, ms: 60, print: p.print })) });
+    t.diagnostic(`truly ${off} ms apart, told ${r.spreadMs.toFixed(3)}`);
+    assert.ok(r.clear && near(r.spreadMs, off, 0.3), JSON.stringify(r));
+  }
 });
 
 test('trims from the music: heard with the trim in it, lined up with the earliest', () => {

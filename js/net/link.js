@@ -7,12 +7,15 @@
 //                                                It comes back as a new peer with the same id
 //   hub.sendAudio(buf, ids)                      the way to send sound
 //   hub.delay = ms                               the room's delay: how long sound may wait on a way across the internet
+//   hub.load                                     { dropped, waitingMs } of our own way out. One device that is slow alone is
+//                                                its own trouble, so of the direct ones the best counts
 //   hub.close()                                  the satellites keep looking for a host, as after a reload
 //   peer.id, peer.state                          'open' | 'closed'
 //   peer.path                                    'direct' (same network) | 'internet' | 'relay' | 'unknown'
 //   peer.rtt                                     ms, latest, or null
 //   peer.send(obj) → sent?                       peer.oncontrol = obj => {}. Nothing is lost until onleave
 //   peer.sendAudio(buf) → sent?                  peer.dropped counts what was thrown away because the line backed up
+//   peer.onaudio = (buf, arrivalLocalMs) => {}   the satellite plays. When the way changes, some packets come twice
 //   peer.close()                                 that page stays out until somebody attaches there again
 //
 //   new SatLink({ signal, room, id }) → link
@@ -23,6 +26,9 @@
 //   link.path, link.rtt                          as above
 //   link.send(obj) → sent?, link.oncontrol       nothing is lost as long as the state stays 'open'
 //   link.sendClock(buf), link.onclock, link.onaudio = (buf, arrivalLocalMs) => {}
+//   link.sendAudio(buf) → sent?                  this device plays: up to the host, which passes it on
+//   link.waiting, link.dropped                   ms of sound that wait here for the way up; packets thrown away because of that
+//   link.delay = ms                              the room's delay, as on the hub
 //   link.close()
 //
 // The satellite is in charge: it makes the offer, it notices when nothing comes in any more, and it says which way
@@ -192,6 +198,8 @@ class Conn {
     return !this.#isBackedUp(buf, ch.bufferedAmount, near ? NEAR_BACKLOG_MS : farMs) && this.#put(ch, buf);
   }
 
+  get waiting() { return this.#rate ? (this.audio.bufferedAmount + this.far.bufferedAmount) / this.#rate : 0; }
+
   // Counted in ms of sound: sizes change with the music and with the format.
   #isBackedUp(buf, waiting, limitMs) {
     const ms = new DataView(buf).getUint16(16, true) / 48 || 10; // see packet.js: frames
@@ -255,6 +263,8 @@ class Line {
 
   // The pipe itself throws sound away that has waited for longer than `hold`.
   send(channel, data, to) { return this.#pipe?.send(channel, data, to) ?? false; }
+  get waiting() { return this.#pipe?.waiting ?? 0; }
+  get dropped() { return this.#pipe?.dropped ?? 0; }
 
   close() {
     this.#closed = true;
@@ -281,6 +291,7 @@ class Peer {
   rtt = null;
   dropped = 0;
   oncontrol = null;
+  onaudio = null;
   #hub; #seat;
 
   constructor(hub, seat) { this.id = seat.id; this.#hub = hub; this.#seat = seat; }
@@ -339,9 +350,18 @@ export class HostHub {
     this.#line.hold = farBacklog(this.#delay);
   }
 
+  get delay() { return this.#delay; }
   set delay(ms) {
     this.#delay = ms;
     if (this.#line) this.#line.hold = farBacklog(ms);
+  }
+
+  get load() {
+    const direct = [...this.#seats.values()].filter(s => s.peer && s.way && s.way === s.direct).map(s => s.way.waiting);
+    return {
+      dropped: this.#line?.dropped ?? 0,
+      waitingMs: Math.max(this.#line?.waiting ?? 0, direct.length ? Math.min(...direct) : 0),
+    };
   }
 
   // Told now, a satellite knows at once and starts calling for the next host.
@@ -439,6 +459,7 @@ export class HostHub {
     for (const e of at.early.splice(0)) if (e.n === n) conn.addIce(e.c); else if (e.n > n) at.early.push(e);
     conn.onword = (obj, t) => this.#onword(seat, conn, obj, t);
     conn.onclock = (buf, t) => this.#onclock(seat, conn, buf, t);
+    conn.onaudio = (buf, t) => this.#onaudio(seat, conn, buf, t);
     conn.ondown = () => {
       if (at.conn === conn) at.conn = null;
       if (seat.direct !== conn) return;
@@ -480,7 +501,15 @@ export class HostHub {
       return;
     }
     const seat = this.#seats.get(from);
-    if (channel === 'clock' && seat?.relay) this.#onclock(seat, seat.relay, data, at);
+    if (!seat?.relay) return;
+    if (channel === 'clock') this.#onclock(seat, seat.relay, data, at);
+    else this.#onaudio(seat, seat.relay, data, at);
+  }
+
+  #onaudio(seat, way, buf, at) {
+    if (!seat.peer || way.boot !== seat.boot) return;
+    seat.heard = at;
+    seat.peer.onaudio?.(buf, at);
   }
 
   #onclock(seat, way, buf, at) {
@@ -615,6 +644,7 @@ export class SatLink {
   #heard = 0;               // anything, on any way
   #wasOpen = false;
   #timer = 0; #ticked = 0; #beatAt = 0; #pathAt = 0;
+  #delay = 1000; #dropped = 0;
 
   constructor({ signal, room, id, relay = SOUND_RELAY, iceServers = ICE_SERVERS, openPipe = loadPipe }) {
     this.#signal = signal;
@@ -639,6 +669,21 @@ export class SatLink {
   }
 
   sendClock(buf) { this.#way?.sendClock(buf); }
+
+  set delay(ms) {
+    this.#delay = ms;
+    if (this.#line) this.#line.hold = farBacklog(ms);
+  }
+
+  sendAudio(buf) {
+    const way = this.#way;
+    const isOut = !!way && this.state === 'open'
+      && (way === this.#relay ? this.#line.send('audio', buf, 'host') : way.sendAudio(buf, farBacklog(this.#delay)));
+    if (!isOut) this.#dropped++;
+    return isOut;
+  }
+  get waiting() { return (this.#way === this.#relay ? this.#line?.waiting : this.#way?.waiting) ?? 0; }
+  get dropped() { return this.#dropped + (this.#line?.dropped ?? 0); }
 
   close() { this.#end('left'); }
 
@@ -824,6 +869,7 @@ export class SatLink {
         this.#tick();
       },
     });
+    this.#line.hold = farBacklog(this.#delay);
     this.#relay = new Relayed(this.#line, 'host', this.#boot);
   }
 

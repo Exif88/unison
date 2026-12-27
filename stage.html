@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unison player</title>
+<meta name="theme-color" content="#0E0F11">
+<meta name="robots" content="noindex">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./css/base.css">
+<link rel="stylesheet" href="./css/stage.css">
+</head>
+<body data-phase="opening">
+<main class="st-room">
+  <div class="st-player" id="player"></div>
+  <div class="st-idle" id="idle"><i></i><i></i><i></i><i></i><i></i></div>
+</main>
+<footer class="st-foot">
+  <div class="st-now" role="status">
+    <h1 id="title">Opening the player</h1>
+    <p id="words"></p>
+  </div>
+  <button class="btn primary" id="act" type="button" hidden></button>
+  <p class="st-keep">Keep this window open. <br>Its sound comes out of all devices.</p>
+</footer>
+<script type="module" src="./js/stage/window.js"></script>
+</body>
+</html>

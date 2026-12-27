@@ -22,8 +22,6 @@ export function codeFrom(text) {
 }
 
 export function mountHome(root, { host, join }) {
-  const onPhone = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
-
   const lit = DEVICES.map(d => {
     const el = h('div', { class: `hm-dev hm-${d.kind}`, style: `--device:${COLORS.find(c => c.id === d.color).hex}` },
       h('div', { class: 'hm-halo' }), h('div', { class: 'hm-body' }, h('div', { class: 'hm-screen' })));
@@ -32,12 +30,10 @@ export function mountHome(root, { host, join }) {
 
   const cells = Array.from({ length: CODE_LENGTH }, () => h('span'));
   const note = h('p', { class: 'hm-note', id: 'hm-note', 'aria-live': 'polite' });
-  const hint = 'You find it on the device that plays.';
-  note.textContent = hint;
   let joining = 0;
 
   const input = h('input', {
-    type: 'text', 'aria-label': 'Code of the device that plays', 'aria-describedby': 'hm-note',
+    type: 'text', 'aria-label': 'Code of the room', 'aria-describedby': 'hm-note',
     autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go',
     oninput() {
       clearTimeout(joining);
@@ -49,29 +45,27 @@ export function mountHome(root, { host, join }) {
         cell.classList.toggle('next', i === code.length);
       });
       const typo = !raw.includes('#') && /[01ILO]/i.test(raw);
-      note.textContent = typo ? 'Codes never contain 0, 1, I, L or O.' : hint;
+      note.textContent = typo ? 'Codes never contain 0, 1, I, L or O.' : '';
       // A blink, so the last character is seen before the page changes.
       if (isCode(code)) joining = setTimeout(join, 180, code);
     },
   });
 
-  const attach = h('section', { class: 'hm-way hm-attach' },
-    h('h2', {}, 'Attach this device'),
+  const enter = h('section', { class: 'hm-way hm-join' },
+    h('h2', {}, 'Join one with its code'),
     h('label', { class: 'hm-code' }, input, h('span', { class: 'hm-cells', 'aria-hidden': 'true' }, cells)),
     note);
   cells[0].classList.add('next');
 
-  const play = h('section', { class: 'hm-way hm-play' },
-    h('h2', {}, 'Play from this device'),
-    h('button', { class: 'btn primary hm-go', type: 'button', onclick: () => host() }, 'Choose what to play'),
-    h('p', { class: 'hm-note' }, onPhone ? 'Your own songs and films.' : 'A browser tab, the Spotify app, your files.'));
+  const open = h('section', { class: 'hm-way hm-open' },
+    h('button', { class: 'btn primary hm-go', type: 'button', onclick: () => host() }, 'Open a room'));
 
   const view = h('main', { class: 'hm' },
     h('div', { class: 'hm-scene', 'aria-hidden': 'true' }, lit.map(d => d.el)),
     h('p', { class: 'hm-mark' }, 'Unison'),
     h('h1', {}, 'Every phone around you, one big speaker.'),
-    h('div', { class: 'hm-ways' }, onPhone ? [attach, play] : [play, attach]),
-    h('p', { class: 'hm-foot' }, 'Free. No app, no account. At home on the Wi‑Fi, outdoors on mobile data.'));
+    h('div', { class: 'hm-ways' }, open, enter),
+    h('p', { class: 'hm-foot' }, 'Free, no app, no account.'));
   root.append(view);
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)');

@@ -1,7 +1,7 @@
-// Home and host view in a real Chrome, used with keyboard and mouse, against the mock session.
+// The start page and the page of a room in a real Chrome, used with keyboard and mouse, against the mock session. What plays
+// and the sheet behind it: play-sheet.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { lab } from '../lab.mjs';
 
 let l, page;
@@ -26,20 +26,9 @@ async function open(query, width = 1440, height = 900) {
   await sleep(300);
 }
 
-// Another system than the one this test runs on, until it is taken back.
-async function pretend(platform) {
-  const { identifier } = await page.evaluateOnNewDocument(p => {
-    Object.defineProperty(navigator, 'userAgentData', { value: { platform: p, mobile: false, getHighEntropyValues: async () => ({}) } });
-  }, platform);
-  return () => page.removeScriptToEvaluateOnNewDocument(identifier);
-}
-const press = words => page.evaluate(w => [...document.querySelectorAll('.hv button')].find(b => b.checkVisibility() && b.textContent === w).click(), words);
-const record = () => page.evaluate(() => {
-  const real = window.unison.chooseSource;
-  window.asked = [];
-  window.unison.chooseSource = (...a) => { window.asked.push(a); return real(...a); };
-});
-const asked = () => page.evaluate(() => window.asked.splice(0));
+const show = async name => { await page.evaluate(n => import('/dev/lab/strip-states.js').then(m => m[n]()), name); await frames(); };
+// The pages draw once a frame, and a busy Mac takes its time for one.
+const frames = () => page.evaluate(() => new Promise(done => { let n = 4; const next = () => (n-- ? requestAnimationFrame(next) : setTimeout(done, 60)); next(); }));
 
 test('home: a code in lower case jumps in by itself', async () => {
   await open('&home');
@@ -64,75 +53,57 @@ test('home: a pasted link works, a letter no code has is explained', async () =>
   await page.waitForFunction(() => location.hash === '#P4RTY9', { timeout: 3000 });
 });
 
-test('home: attach comes first on a phone, play on a computer, and both fit', async () => {
-  for (const [w, h, first] of [[1440, 900, 'Play'], [1100, 700, 'Play'], [390, 844, 'Attach'], [390, 664, 'Attach']]) {
+test('home: two ways, open or join, and both fit on the first screen', async () => {
+  for (const [w, h] of [[1440, 900], [1100, 700], [820, 1180], [390, 844], [390, 664], [360, 640]]) {
     await open('&home', w, h);
-    assert.match(await text('.hm-way:first-child h2'), new RegExp(first), `${w}x${h}`);
-    const low = await page.$eval('.hm-way:last-child', e => e.getBoundingClientRect().bottom);
-    assert.ok(low <= h, `${w}x${h}: both ways in end at ${low}`);
+    assert.equal((await page.$$('.hm-way')).length, 2);
+    const low = await page.$eval('.hm-foot', e => e.getBoundingClientRect().bottom);
+    assert.ok(low <= h, `${w}x${h}: ends at ${low}`);
   }
   await open('&home');
   await page.click('.hm-go');
   await page.waitForSelector('.hv');
+  assert.equal(await page.$eval('.ps-sheet', e => e.open), false, 'the room comes first, nobody is asked what to play');
 });
 
-test('host: one screen without scrolling in every state', async () => {
-  const tuning = { step: 'done', id: null, done: 3, total: 3, message: '', results: { d1: { heard: true, offsetMs: 40 }, d2: { heard: true, offsetMs: 47.3 }, d3: { heard: false, offsetMs: null } } };
-  const lab = name => `import('./dev/lab/strip-states.js').then(m => m.${name}())`;
-  const states = {
-    live: () => {},
-    original: lab('original'),
-    originalError: () => window.unison.mockSet({ error: { code: 'capture-denied', message: '' } }),
-    silent: () => window.unison.mockSet({ phase: 'paused', error: null }),
-    hushed: () => { window.unison.mockSet({ phase: 'live' }); [...document.querySelectorAll('.hv-ahead .btn')].find(b => b.textContent === 'It is at zero').click(); },
-    tab: () => window.unison.chooseSource('tab', { surface: 'browser' }),
-    listening: lab('listening'),
-    echo: lab('echo'),
-    apart: lab('apart'),
-    unheard: lab('unheard'),
-    back: () => { window.unison.mockSet({ check: null }); return window.unison.chooseSource('tab', { surface: 'browser' }); },
-    tuned: t => window.unison.mockSet({ tuning: t }),
-    error: () => window.unison.mockSet({ tuning: null, error: { code: 'no-audio', message: '' } }),
-    surround: () => { window.unison.mockSet({ error: null, signal: { up: 0, total: 3 } }); window.unison.setLayout('surround'); },
-    details: () => document.querySelectorAll('.hv-more')[1].click(),
-    hand: () => window.unison.setDelay('manual', 300),
-    idle: () => window.unison.stopSource(),
-    idleError: () => window.unison.mockSet({ error: { code: 'capture-denied', message: '' } }),
-  };
+const STATES = {
+  tab: () => {},
+  silent: () => window.unison.mockSet({ phase: 'paused' }),
+  taken: () => { window.unison.mockSet({ phase: 'live' }); window.unison.mockTakeover('d4'); },
+  long: () => window.unison.mockTakeover('d1', { title: 'Khruangbin – Evan Finds the Third Room (Official Video) – YouTube', kind: 'tab', controls: null }),
+  mine: () => window.unison.chooseSource('file', { files: [new File(['x'], 'One.mp3'), new File(['x'], 'Two.mp3')] }),
+  opening: () => window.unison.mockSet({ stage: 'opening' }),
+  listening: () => import('/dev/lab/strip-states.js').then(m => m.listening()),
+  together: () => import('/dev/lab/strip-states.js').then(m => m.together()),
+  apart: () => import('/dev/lab/strip-states.js').then(m => m.apart()),
+  clicked: () => window.unison.mockSet({ lineup: null, tuning: { step: 'done', id: null, done: 3, total: 3, message: '', results: { d1: { heard: true, offsetMs: 40 }, d2: { heard: true, offsetMs: 47.3 }, d3: { heard: false, offsetMs: null } } } }),
+  delay: () => { window.unison.mockSet({ tuning: null }); window.unison.setDelay('manual', 300); document.querySelector('.hv-delay .btn').click(); },
+  surround: () => { document.querySelector('.hv-delay .btn').click(); window.unison.mockSet({ signal: { up: 0, total: 3 } }); window.unison.setLayout('surround'); },
+  details: () => document.querySelectorAll('.hv-more')[1].click(),
+  empty: () => { document.querySelectorAll('.hv-more')[1].click(); window.unison.mockTakeover('d1'); window.unison.mockSet({ playing: null, phase: 'idle' }); },
+};
+
+test('host: one screen without scrolling, and nothing below the slab ever moves', async () => {
   for (const [w, h] of [[1440, 900], [1920, 1080], [1100, 700]]) {
     await open('', w, h);
-    for (const [name, go] of Object.entries(states)) {
-      await page.evaluate(go, tuning);
+    const places = {};
+    for (const [name, go] of Object.entries(STATES)) {
+      await page.evaluate(go);
       if (name === 'surround') await page.waitForSelector('.cut', { timeout: 6000 });
-      await sleep(120);
+      await frames();
       const over = await page.evaluate(() => {
-        const box = s => document.querySelector(s)?.getBoundingClientRect();
-        const attach = box('.hv-attach'), delay = box('.hv-delay');
+        const box = s => document.querySelector(s).getBoundingClientRect();
+        const cut = ['.lineup > p', '.now-from', '.now-title', '.hv-stage', '.now-acts button', '.lineup-row'].flatMap(s => [...document.querySelectorAll(s)]).filter(e => e.checkVisibility());
         return {
           x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight,
-          left: attach.bottom - delay.top, low: delay.bottom - innerHeight,
-          // Words that are cut off or run out of their place. With an error above it, the choice may scroll in itself.
-          words: Math.max(0, ...['.hv-sub', '.hv-heard p', '.hv-picks em', ...(window.unison.state.error ? [] : ['.hv-picks'])]
-            .flatMap(s => [...document.querySelectorAll(s)]).filter(e => e.checkVisibility())
-            .map(e => Math.max(e.scrollWidth - e.clientWidth, e.matches('.hv-picks em') ? 0 : e.scrollHeight - e.clientHeight))),
-          mid: [...document.querySelectorAll('.hv-mid > *')].filter(e => e.checkVisibility()).at(-1).getBoundingClientRect().bottom - innerHeight,
+          room: box('.hv-room').bottom - innerHeight, join: box('.hv-join').bottom - innerHeight, devices: box('.hv-devices').bottom - innerHeight,
+          words: Math.max(...cut.map(e => Math.max(e.scrollWidth - e.clientWidth, e.matches('p:not(.now-from), h1') ? e.scrollHeight - e.clientHeight - 6 : 0))),
         };
       });
       for (const [side, by] of Object.entries(over)) assert.ok(by <= 0.5, `${w}x${h} ${name}: ${side} too big by ${by}`);
-    }
-  }
-});
-
-test('host: longer words at the top and below the room move nothing', async () => {
-  for (const [w, h] of [[1440, 900], [1100, 700]]) {
-    await open('&devices=3', w, h);
-    const places = {};
-    for (const name of ['tuned', 'untuned', 'original', 'silent', 'hushed', 'listening', 'echo', 'apart', 'unheard']) {
-      await page.evaluate(n => { window.unison.mockSet({ check: null, phase: 'live' }); return import('./dev/lab/strip-states.js').then(m => m[n]()); }, name);
-      await sleep(300);
-      places[name] = await page.evaluate(() => ['.hv-main', '.room-slot'].map(s => {
+      places[name] = await page.evaluate(() => ['.hv-main', '.room-slot', '.hv-list', '.lineup-row', '.now-go'].map(s => {
         const r = document.querySelector(s).getBoundingClientRect();
-        return [Math.round(r.top), Math.round(r.height)];
+        return `${s} ${Math.round(r.top)}`;
       }).join(' '));
     }
     assert.equal(new Set(Object.values(places)).size, 1, `${w}x${h}: ${JSON.stringify(places, null, 1)}`);
@@ -141,120 +112,51 @@ test('host: longer words at the top and below the room move nothing', async () =
 
 test('host: "in sync" is said only after a microphone has listened and nothing speaks against it', async () => {
   await open('&devices=3');
-  const all = () => page.evaluate(() => ['.hv-verdict', '.hv-list', '.room-devices', '.hv-sub', '.hv-tune'].map(s => {
+  const all = () => page.evaluate(() => ['.hv-verdict', '.hv-list', '.room-devices', '.lineup'].map(s => {
     const e = document.querySelector(s).cloneNode(true);
     for (const x of e.querySelectorAll('[hidden], option')) x.remove();
     return e.textContent;
   }).join(' | '));
-  const show = async name => { await page.evaluate(n => import('./dev/lab/strip-states.js').then(m => m[n]()), name); await sleep(120); return all(); };
-
-  assert.doesNotMatch(await show('getting'), /in sync/i);
-  let words = await show('untuned');
-  assert.match(words, /All 3 keep time/);
-  assert.match(words, /Keeps time, not tuned yet/);
-  assert.doesNotMatch(words, /in sync/i);
-  words = await show('tuned');
-  assert.match(words, /All 3 in sync/);
-  assert.match(words, /In sync, tuned here/);
-  words = await show('apart');
-  assert.match(words, /Heard 28 ms apart/);
-  assert.doesNotMatch(words, /in sync/i, 'the ear is right, not the tuning');
-
-  await page.evaluate(() => { window.unison.mockSet({ check: null }); return window.unison.chooseSource('tab', { surface: 'monitor' }); });
-  await sleep(120);
-  assert.equal(await text('.hv-count'), 'This computer is 350 ms ahead');
+  await show('getting');
   assert.doesNotMatch(await all(), /in sync/i);
-  await page.evaluate(() => window.unison.setDelay('manual', 420));
-  await sleep(120);
-  assert.equal(await text('.hv-count'), 'This computer is 420 ms ahead');
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.hv-head .btn')].some(b => b.checkVisibility() && /in sync/.test(b.textContent))), false);
+  await show('untuned');
+  assert.match(await all(), /All 3 keep time/);
+  assert.doesNotMatch(await all(), /in sync/i);
+  await show('tuned');
+  assert.match(await all(), /All 3 in sync/);
+  await show('together');
+  await show('apart');
+  await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.map(d => ({ ...d, tuned: true })) }));
+  await frames();
+  assert.match(await all(), /Heard 62 ms apart/);
+  assert.doesNotMatch(await all(), /in sync/i, 'the ear is right, not what was measured before');
 });
 
-test('host: this computer ahead, and both ways out of it', async () => {
-
-  await open('&devices=3');
-  await page.evaluate(() => window.unison.chooseSource('tab', { surface: 'monitor' }));
-  await sleep(120);
-  assert.ok(await shown('.hv-ahead'));
-  assert.equal(await page.$eval('.hv-ahead p a', a => a.href + a.target), 'https://open.spotify.com/_blank');
-  // No second copy on top of the original: neither the button nor the volume may switch it on.
-  assert.deepEqual(await page.$eval('.hv-list > li:first-child .c-vol', e => [...e.children].map(c => c.disabled)), [true, true]);
-  await page.$eval('.hv-list > li:first-child .hv-round', e => e.click());
-  assert.equal((await device('d0')).muted, true);
-
-  // The volume of the computer is turned down, which only the person can know.
-  await press('It is at zero');
-  await sleep(120);
-  assert.equal(await shown('.hv-ahead'), false);
-  assert.equal(await text('.hv-count'), 'Both others in sync');
-  assert.equal(await page.$eval('.hv-list > li:first-child', e => e.classList.contains('sounds')), false);
-  await page.evaluate(() => [...document.querySelectorAll('.hv-link')].find(b => b.textContent === 'Not any more').click());
-  await sleep(120);
-  assert.ok(await shown('.hv-ahead'));
-
-  // Or a tab, straight from there.
-  await record();
-  await press('Pick that tab');
-  await sleep(120);
-  assert.deepEqual(await asked(), [['tab', { surface: 'browser' }]]);
-  assert.equal(await shown('.hv-ahead'), false);
-  assert.equal((await device('d0')).original, false);
-
-  // Shared again later: the volume is no longer known to be at zero.
-  await page.evaluate(() => window.unison.chooseSource('tab', { surface: 'monitor' }));
-  await sleep(120);
-  assert.ok(await shown('.hv-ahead'));
-
-  // A browser that cannot silence a tab must not send anybody there.
-  await page.evaluate(() => window.unison.mockSet({ can: { tab: true, tabMute: false, mic: true } }));
-  await sleep(120);
-  assert.equal(await shown('.hv-ahead [data-pick=tab]'), false);
-  assert.match(await text('.hv-ahead'), /Chrome and Edge can/);
-});
-
-test('host: asks for the tuning until it is done, then never again for the same devices', async () => {
+test('host: asks for lining up until it is done, then never again for the same devices', async () => {
   await open('&devices=3');
   const lead = () => page.evaluate(() => ({
-    button: document.querySelector('.hv-tune .btn').classList.contains('primary'),
-    link: [...document.querySelectorAll('.hv-link')].some(b => b.textContent === 'Tune now' && b.checkVisibility()),
+    button: document.querySelector('.lineup-go').classList.contains('primary'),
+    link: [...document.querySelectorAll('.hv-link')].some(b => b.textContent === 'Line them up' && b.checkVisibility()),
   }));
-  await page.evaluate(() => import('./dev/lab/strip-states.js').then(m => m.untuned()));
-  await sleep(120);
+  await show('untuned');
   assert.deepEqual(await lead(), { button: true, link: true });
-  // One of them stands in another room and is not heard. It stays untuned, and nobody is asked a second time.
+  // One of them stands in another room and is not heard. It stays as it was, and nobody is asked a second time.
   await page.evaluate(() => window.unison.mockSet({
-    tuning: { step: 'done', id: null, done: 3, total: 3, message: '', results: { d0: { heard: true, offsetMs: 0 }, d1: { heard: true, offsetMs: 9 }, d2: { heard: false, offsetMs: null } } },
+    lineup: { step: 'done', done: 0, total: 0, spreadMs: .4, beforeMs: 9, why: 'unheard' },
     devices: window.unison.state.devices.map(d => ({ ...d, tuned: d.id !== 'd2' })),
   }));
-  await sleep(120);
-  await page.evaluate(() => window.unison.dismissTuning());
-  await sleep(120);
+  await frames();
+  await page.evaluate(() => window.unison.mockSet({ lineup: null }));
+  await frames();
   assert.deepEqual(await lead(), { button: false, link: false });
-  assert.match(await text('.hv-stage'), /Pixel 9 is not tuned yet/);
+  assert.match(await text('.hv-stage'), /Pixel 9 is not lined up yet/);
   // Somebody new is another matter.
   await page.evaluate(() => {
     const [, d] = window.unison.state.devices;
     window.unison.mockSet({ devices: [...window.unison.state.devices, { ...d, id: 'new', name: 'New one', tuned: false }] });
   });
-  await sleep(120);
+  await frames();
   assert.deepEqual(await lead(), { button: true, link: true });
-});
-
-test('host: checks by ear while the music plays', async () => {
-  await open('&devices=3');
-  await page.evaluate(() => import('./dev/lab/strip-states.js').then(m => m.tuned()));
-  await sleep(120);
-  await press('Check by ear');
-  await sleep(120);
-  assert.equal(await state('check.step'), 'listening');
-  assert.match(await text('.hv-heard'), /Listening to the music/);
-  await page.waitForFunction(() => window.unison.state.check?.step === 'done');
-  await sleep(120);
-  assert.match(await text('.hv-heard'), /one sound, 3 ms apart/);
-  assert.equal((await page.$$('.hv-marks rect')).length, 3);
-  await page.evaluate(() => window.unison.mockSet({ phase: 'paused', check: null }));
-  await sleep(120);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.hv-tune .btn')].find(b => b.textContent === 'Check by ear').disabled), true, 'nothing to hear');
 });
 
 test('host: rows are updated, never rebuilt', async () => {
@@ -285,7 +187,7 @@ test('host: everything about a device works by keyboard', async () => {
   await page.keyboard.type('Pink one');
   await page.keyboard.press('Enter');
   assert.equal((await device('d1')).name, 'Pink one');
-  await sleep(60);
+  await frames();
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Pink one');
   await page.keyboard.press('Enter');
   await page.keyboard.type('Wrong');
@@ -308,7 +210,7 @@ test('host: everything about a device works by keyboard', async () => {
   await page.click('.hv-details [aria-label="1 ms earlier"]');
   await page.click('.hv-details [aria-label="1 ms earlier"]');
   assert.equal((await device('d1')).trim, -2);
-  await sleep(60);
+  await frames();
   assert.match(await text('.hv-trim'), /plays earlier|set by the microphone/);
 
   const remove = await page.$('.hv-details .hv-does .btn:last-child');
@@ -316,7 +218,7 @@ test('host: everything about a device works by keyboard', async () => {
   assert.ok(await device('d1'), 'one click only asks');
   await remove.click();
   assert.equal(await device('d1'), undefined);
-  await sleep(60);
+  await frames();
   assert.equal((await page.$$('.hv-list > li')).length, 4);
 });
 
@@ -325,36 +227,38 @@ test('host: every way of being connected and every delay has its words', async (
   await page.click('.hv-list > li:nth-child(2) .hv-more');
   for (const [path, words] of [['direct', 'Same network'], ['internet', 'Over the internet'], ['relay', 'Through the relay']]) {
     await page.evaluate(p => window.unison.setDevice('d1', { path: p }), path);
-    await sleep(60);
+    await frames();
     assert.match(await text('.hv-details dd'), new RegExp(words));
   }
+  assert.equal(await shown('.hv-delaybox'), false, 'out of the way');
   await page.evaluate(() => window.unison.setDelay('manual', 1000));
-  await sleep(60);
-  assert.match(await text('.hv-delay p'), /a second later, the music stays together/);
-  await page.focus('.hv-delay input[type=range]');
+  await page.click('.hv-delay .btn');
+  await frames();
+  assert.match(await text('.hv-delaybox p'), /a second later, the music stays together/);
+  await page.focus('.hv-delaybox input[type=range]');
   await page.keyboard.press('End');
-  await sleep(60);
+  await frames();
   assert.equal(await state('delay.ms'), 2000);
-  assert.match(await text('.hv-delay p'), /two seconds later/);
+  assert.match(await text('.hv-delaybox p'), /two seconds later/);
+  await page.keyboard.press('Escape');
+  assert.equal(await shown('.hv-delaybox'), false);
+  await page.click('.hv-delay .btn');
+  await page.click('.hv-code');
+  assert.equal(await shown('.hv-delaybox'), false, 'a click beside it closes it');
 });
 
-test('host: choosing, changing, stopping', async () => {
-  await open('&idle&devices=1');
-  assert.ok(await shown('.hv-choice'));
-  await page.focus('[data-pick=test]');
-  await page.keyboard.press('Enter');
-  await sleep(80);
-  assert.equal(await state('source.kind'), 'test');
-  assert.equal(await shown('.hv-choice'), false);
-  assert.ok(await shown('.hv-room'));
-  await page.evaluate(() => [...document.querySelectorAll('.hv-head .btn')].find(b => b.textContent === 'Change').click());
-  await sleep(80);
-  assert.ok(await shown('.hv-choice'));
-  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.hv-picks button')), true);
-  await page.click('[data-pick=tab]');
-  await sleep(80);
-  assert.equal(await state('source.kind'), 'tab');
-  assert.equal(await shown('.hv-choice'), false);
+test('host: a phone that opened the room has the slab under the thumb, wherever the page is scrolled', async () => {
+  await open('&devices=5', 390, 844);
+  for (const y of [0, 700, 3000]) {
+    await page.evaluate(to => scrollTo(0, to), y);
+    await frames();
+    const { top, bottom } = await page.$eval('.now-go', e => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+    assert.ok(top > 700 && bottom <= 844, `at ${y}: ${top} to ${bottom}`);
+  }
+  // Nothing at the end of the page hides behind it.
+  const [end, slab] = await page.evaluate(() => [document.querySelector('.hv-room').getBoundingClientRect().bottom, document.querySelector('.now').getBoundingClientRect().top]);
+  assert.ok(end <= slab, `${end} under ${slab}`);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
 
 test('host: files dropped anywhere are played, other things are left alone', async () => {
@@ -369,25 +273,9 @@ test('host: files dropped anywhere are played, other things are left alone', asy
   await drop([['notes.txt', 'text/plain']]);
   assert.equal(await state('source'), null);
   await drop([['notes.txt', 'text/plain'], ['Song.flac', ''], ['Two.mp3', 'audio/mpeg']]);
-  await sleep(80);
-  assert.equal(await state('source.title'), 'Song.flac');
+  await frames();
+  assert.equal(await state('source.title'), 'Song');
   assert.equal(await shown('.hv-drop').catch(() => false), false);
-});
-
-test('host: an error says the way out, and trying again tries the same thing', async () => {
-  await open('&idle');
-  await page.click('[data-pick=tab]');
-  await page.evaluate(() => {
-    window.asked = [];
-    window.unison.chooseSource = async (...a) => { window.asked.push(a); };
-    window.unison.mockSet({ phase: 'idle', source: null, error: { code: 'no-audio', message: '' } });
-  });
-  await sleep(80);
-  assert.match(await text('.hv-wrong'), /Also share tab audio/);
-  await press('Share again');
-  await sleep(80);
-  assert.deepEqual(await page.evaluate(() => window.asked), [['tab', { surface: 'browser' }]]);
-  assert.equal(await shown('.hv-wrong'), false);
 });
 
 test('host: draws nothing while the page is hidden, and leaves nothing behind', async () => {

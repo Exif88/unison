@@ -1,7 +1,8 @@
 // The second way for sound: through our own relay (relay/relay.py), when two devices cannot reach each other directly.
 //
 //   openPipe({ url, room, role: 'host'|'sat', id }) → pipe      url = SOUND_RELAY, the address that ends in /mqtt
-//   pipe.send(channel, data, to) → sent?     channel 'ctrl' (object) | 'audio' | 'clock' (ArrayBuffer)
+//   pipe.send(channel, data, to) → sent?     channel 'ctrl' (object) | 'audio' | 'clock' (ArrayBuffer). Both sides may
+//                                            send sound: a satellite that plays sends it to the host
 //                                            to = [ids] or an id; for a satellite always 'host'
 //                                            false: not connected, or none of them is there. Nothing is kept for later
 //   pipe.onmessage = ({ channel, from, data, at }) => {}        at = now() taken first thing on arrival
@@ -10,9 +11,10 @@
 //                                            page took this place; closed for good) | null
 //   pipe.peers, pipe.onpeers = ids => {}     who is connected to the relay right now: for the host its satellites, for a
 //                                            satellite the host's id or nothing
-//   pipe.hold = 150                          host: ms a piece of sound may wait for a slow receiver before it is dropped.
+//   pipe.hold = 150                          ms a piece of sound may wait for a slow receiver before it is dropped.
 //                                            More when the room's delay is long: what comes in time is worth sending
-//   pipe.buffered, pipe.dropped              bytes waiting here; sound thrown away here because the way out was blocked
+//   pipe.buffered, pipe.waiting              bytes, and ms of sound, waiting here
+//   pipe.dropped                             sound thrown away here because the way out was blocked
 //   pipe.close()
 //
 // Sound arrives without the copy of the packet before it (packet.js, prev): TCP loses nothing, and mobile data costs.
@@ -21,15 +23,20 @@
 //   to the relay    text {room, pass, role, id} once, then
 //                   0 ctrl | 2 clock:  receivers u16 (bit = seat), sealed        1 audio:  receivers u16, ms u8, hold/10 u8, sealed
 //                   3 ack:  sound messages received so far u32                   4 beat, answered with the same
-//   from the relay  text {members: [[seat, id], …]} on every change, and
+//   from the relay  text {members: [[seat, id], …], up: 1} on every change, and
 //                   0 ctrl | 1 audio | 2 clock:  seat of the sender u8, sealed   3 ack    4 beat
 // Sealed sound = one or two packets, each with its length (u16) in front.
+//
+// A relay from before 27 December 2026 does not say `up` and hangs up on a satellite that sends sound. Small things it does
+// pass on, 30 kB a second, and Opus fits in there: so to such a relay the sound of a satellite goes as kind 2, with a 1 in
+// front of what is sealed. PCM does not fit, and nothing confirms what has arrived, so it is the way out only until the
+// relay is replaced.
 import { now } from '../time.js';
-import { decodePacket, encodePacket } from './packet.js';
+import { withoutPrev } from './packet.js';
 import { deriveRoom, sealBytes, unsealBytes } from './crypto.js';
 
 const CHANNELS = ['ctrl', 'audio', 'clock'];
-const AUDIO = 1, ACK = 3, BEAT = 4;
+const AUDIO = 1, CLOCK = 2, ACK = 3, BEAT = 4;
 const WHY = { 4001: 'replaced', 4002: 'full' };
 
 const TICK_MS = 500;
@@ -38,6 +45,7 @@ const CONNECT_MS = 6000;
 const RETRY_MS = [0, 500, 1000, 2000, 4000, 8000];
 const FULL_MS = 10_000;
 const STEADY_MS = 1000;        // open for this long = the next loss starts again without a wait
+const NARROW_BYTES = 420;      // the most one such message of 20 ms may have: with it, the clock still gets through
 const ACK_MS = 50;             // the relay is told this often what has arrived
 const PAIR_MS = 25;            // the second packet of a pair does not come any more
 const LITTLE_MS = 100;
@@ -89,6 +97,7 @@ export class Flow {
   }
 
   get bytes() { return this.#waiting.reduce((n, m) => n + m.data.length, 0); }
+  get ms() { return this.#waiting.reduce((n, m) => n + m.ms, 0); }
 
   #pump() {
     const t = now();
@@ -128,6 +137,7 @@ export function openPipe({ url, room: code, role, id }) {
   let room = null, ws = null, flow = null, timer = 0, ticker = 0;
   let fails = 0, openAt = 0, triedAt = 0, asked = 0, tickedAt = 0;
   let members = new Map();     // id → seat
+  let isNarrow = false, narrowDropped = 0; // an old relay, and we are a satellite
   let names = [];              // seat → id, also of those who have just left: their last words may still be on the way
   let heard = 0, ackedAt = 0, ackTimer = 0, droppedBefore = 0;
   const held = new Map();      // receivers → a packet waiting for its partner
@@ -139,7 +149,8 @@ export function openPipe({ url, room: code, role, id }) {
     state: 'connecting', why: null, peers: [], hold: 150,
     onmessage: null, onstate: null, onpeers: null,
     get buffered() { return (ws?.bufferedAmount ?? 0) + (flow?.bytes ?? 0); },
-    get dropped() { return droppedBefore + (flow?.dropped ?? 0); },
+    get waiting() { return flow?.ms ?? 0; },
+    get dropped() { return droppedBefore + narrowDropped + (flow?.dropped ?? 0); },
 
     send(channel, data, to) {
       const kind = CHANNELS.indexOf(channel);
@@ -187,9 +198,8 @@ export function openPipe({ url, room: code, role, id }) {
   // Two packets of 10 ms in one message: half as many messages to seal, send and receive, and 40 kbit/s less in
   // headers on a phone's data plan. The first one waits for the second.
   function pair(data, mask) {
-    const p = decodePacket(data);
-    const bytes = new Uint8Array(p?.prev ? encodePacket(p, { codec: p.codec }) : data);
-    const ms = p ? p.frames / 48 : 10;
+    const bytes = new Uint8Array(withoutPrev(data));
+    const ms = new DataView(data).getUint16(16, true) / 48 || 10; // see packet.js: frames
     const t = now();
     const slot = held.get(mask) ?? { first: null, ms: 0, at: 0, timer: 0 };
     held.set(mask, slot);
@@ -209,9 +219,15 @@ export function openPipe({ url, room: code, role, id }) {
   }
 
   function sound(mask, packets, ms) {
+    const body = packets.flatMap(p => [[p.length >> 8, p.length & 255], p]);
+    if (isNarrow) {
+      const data = message([AUDIO], ...body);
+      if (data.length > NARROW_BYTES || ws.bufferedAmount > NARROW_BYTES * pipe.hold / 20) narrowDropped++;
+      else post(CLOCK, [CLOCK, 0, 1], data);
+      return;
+    }
     const hold = Math.min(255, Math.round(pipe.hold / 10));
-    post(AUDIO, [AUDIO, mask >> 8, mask & 255, Math.min(255, Math.round(ms)), hold],
-      message(...packets.flatMap(p => [[p.length >> 8, p.length & 255], p])), ms);
+    post(AUDIO, [AUDIO, mask >> 8, mask & 255, Math.min(255, Math.round(ms)), hold], message(...body), ms);
   }
 
   // ---- in
@@ -224,12 +240,13 @@ export function openPipe({ url, room: code, role, id }) {
     if (kind === 0) await (opening = opening.then(() => plain));
     const data = await plain;
     if (!data || pipe.state === 'closed') return;
-    const tell = d => pipe.onmessage?.({ channel: CHANNELS[kind], from, data: d, at });
+    const view = new DataView(data);
+    const isSound = kind === AUDIO || kind === CLOCK && data.byteLength > 1 && view.getUint8(0) === AUDIO;
+    const tell = d => pipe.onmessage?.({ channel: isSound ? 'audio' : CHANNELS[kind], from, data: d, at });
     if (kind === 0) {
       try { tell(JSON.parse(new TextDecoder().decode(data))); } catch (e) { console.warn('pipe', e); }
-    } else if (kind === AUDIO) {
-      const view = new DataView(data);
-      for (let i = 0; i + 2 <= data.byteLength;) {
+    } else if (isSound) {
+      for (let i = kind === AUDIO ? 0 : 1; i + 2 <= data.byteLength;) {
         const end = i + 2 + view.getUint16(i);
         tell(data.slice(i + 2, end));
         i = end;
@@ -256,7 +273,8 @@ export function openPipe({ url, room: code, role, id }) {
     }
   }
 
-  function onmembers(list) {
+  function onmembers({ members: list, up }) {
+    isNarrow = role === 'sat' && !up;
     members = new Map(list.map(([seat, who]) => [who, seat]));
     for (const [seat, who] of list) names[seat] = who;
     pipe.peers = [...members.keys()];
@@ -284,7 +302,7 @@ export function openPipe({ url, room: code, role, id }) {
     one.onmessage = e => {
       const at = now();
       asked = 0;
-      if (typeof e.data === 'string') onmembers(JSON.parse(e.data).members);
+      if (typeof e.data === 'string') onmembers(JSON.parse(e.data));
       else onbytes(new Uint8Array(e.data), at);
     };
     one.onclose = e => lost(WHY[e.code]);

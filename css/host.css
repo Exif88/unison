@@ -1,4 +1,6 @@
-/* Home and host view. No boxes: the page is a dark room, things are held apart by space and a hairline. What shines is
+@import url('./play.css');
+
+/* Home and the page of a room. No boxes: the page is a dark room, things are held apart by space and a hairline. What shines is
    either a device (in its colour) or the one thing to act on (chalk). */
 
 .hm [hidden], .hv [hidden], .tip[hidden] { display: none !important; }
@@ -41,12 +43,13 @@
   align-self: center; max-width: 7.4em; padding: 4vh 0;
   font-size: clamp(42px, 6.1vw, 112px); font-weight: 680; letter-spacing: -.03em; line-height: .96;
 }
-.hm-ways { display: grid; grid-template-columns: repeat(2, min(318px, 24vw)); gap: clamp(32px, 4vw, 76px); }
-.hm-way { display: grid; grid-template-rows: auto 60px auto; gap: 14px; align-content: start; }
+.hm-ways { display: grid; grid-template-columns: repeat(2, min(318px, 24vw)); gap: clamp(32px, 4vw, 76px); align-items: end; }
+.hm-way { display: grid; gap: 14px; }
 .hm-way h2 { font-size: 22px; }
 .hm-go { min-height: 60px; width: 100%; font-size: var(--s-lead); }
-.hm-note { color: var(--text-2); text-wrap: balance; }
-.hm-foot { margin-top: clamp(20px, 4vh, 44px); color: var(--text-2); }
+.hm-join { position: relative; }
+.hm-note { position: absolute; top: calc(100% + 8px); left: 0; right: 0; color: var(--text); }
+.hm-foot { margin-top: clamp(38px, 5vh, 52px); color: var(--text-2); }
 
 .hm-code { position: relative; display: block; cursor: text; }
 .hm-code input {
@@ -54,7 +57,7 @@
   background: transparent; color: transparent; caret-color: transparent; font-size: 28px; letter-spacing: 1em;
 }
 .hm-code input::selection { background: transparent; }
-.hm-cells { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; height: 100%; }
+.hm-cells { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; height: 60px; }
 .hm-cells span {
   display: grid; place-items: center; border-radius: 10px; background: rgb(31 34 38 / .82);
   box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 28px; font-weight: 650;
@@ -91,11 +94,10 @@
 
 @media (max-width: 900px) {
   /* The picture takes what the two ways in leave over, so both stay on the first screen of a phone. */
-  .hm { --sky: max(130px, 100dvh - 566px); padding: 22px 22px max(22px, env(safe-area-inset-bottom)); }
+  .hm { --sky: max(150px, 100dvh - 470px); padding: 22px 22px max(22px, env(safe-area-inset-bottom)); }
   .hm h1 { align-self: end; font-size: clamp(38px, 11.4vw, 60px); padding: var(--sky) 0 28px; max-width: 9em; }
   .hm-ways { grid-template-columns: minmax(0, 420px); gap: 26px; }
-  .hm-way { gap: 11px; }
-  .hm-foot { margin-top: 22px; }
+  .hm-way { gap: 12px; }
   .hm-scene { height: calc(var(--sky) + 60px); bottom: auto; --u: min(1.9vw, (var(--sky) + 60px) / 46); }
   .hm-dev:nth-child(1) { --x: 90%; --y: 60%; --r: 14deg; }
   .hm-dev:nth-child(2) { --x: 33%; --y: 62%; --r: -16deg; }
@@ -105,16 +107,17 @@
   .hm-dev:nth-child(6) { --x: 45%; --y: 15%; --r: 74deg; }
 }
 
-/* ------------------------------------------------------------------ host: the frame */
+/* ------------------------------------------------------------------ room: the frame */
 .hv {
-  --gap: clamp(24px, 2.6vw, 52px);
-  --left: clamp(232px, 18.4vw, 330px);
-  --right: clamp(424px, 37vw, 680px);
-  height: 100dvh; min-height: 620px; display: grid; grid-template-rows: auto minmax(0, 1fr);
-  padding: 0 clamp(22px, 2.3vw, 44px) clamp(18px, 2.4vh, 30px);
+  --side: clamp(22px, 2.3vw, 44px);
+  --gap: clamp(24px, 2.8vw, 56px);
+  --left: clamp(228px, 18.4vw, 330px);
+  position: relative; height: 100dvh; min-height: 620px; display: grid; grid-template-rows: auto minmax(0, 1fr);
 }
-.hv.picking { --right: clamp(380px, 30vw, 540px); }
-.hv-head, .hv-main { display: grid; grid-template-columns: var(--left) minmax(0, 1fr) var(--right); column-gap: var(--gap); }
+.hv-main {
+  display: grid; grid-template-columns: var(--left) minmax(0, 1fr) minmax(0, 1.08fr); column-gap: var(--gap);
+  padding: clamp(18px, 3vh, 32px) var(--side) clamp(16px, 2.4vh, 28px);
+}
 .hv-small { color: var(--text-2); font-size: 14px; }
 .hv-does { display: flex; gap: 8px; }
 .hv-link { padding: 0; border: 0; background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
@@ -145,39 +148,33 @@
 .hv-seg input:checked + span { background: var(--line-strong); color: var(--text); }
 .hv-seg input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
 
-/* ------------------------------------------------------------------ host: what plays */
-.hv-head { position: relative; grid-template-columns: var(--left) minmax(0, 1fr) auto; align-items: center; min-height: 96px; padding: 12px 0 0; margin-bottom: clamp(16px, 2.4vh, 28px); }
-.hv-head > * { min-width: 0; }
+/* ------------------------------------------------------------------ room: what plays */
 .hv-mark {
-  justify-self: start; padding: 6px 0; border: 0; background: none;
-  font-size: 22px; font-weight: 680; letter-spacing: -.03em;
+  position: absolute; z-index: 2; left: var(--side); top: 14px; padding: 6px 0; border: 0; background: none; color: var(--on-device);
+  font-size: 22px; font-weight: 700; letter-spacing: -.035em;
 }
-.hv-title { font-size: var(--s-title); font-weight: 650; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hv-head.ask .hv-title { grid-column: 2 / -1; }
-.hv-head.ask .hv-side { display: none; }
-.hv-head.ask .hv-title { font-size: clamp(30px, 3.5vw, 62px); font-weight: 680; letter-spacing: -.03em; line-height: 1.1; white-space: normal; }
-.hv-side { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
-.hv-side .hv-select { width: auto; flex: 0 1 200px; height: 44px; }
-.hv-transport { display: flex; align-items: center; gap: 4px; margin-left: -8px; }
-.hv-transport input { flex: 1; min-width: 60px; margin: 0 10px; }
-.hv-transport .num { color: var(--text-2); font-size: 14px; }
-/* On the line under the title: is sound going out, and what does it look like. */
-.hv-flow {
-  grid-column: 1 / -1; display: grid; grid-template-columns: var(--left) minmax(0, 1fr); column-gap: var(--gap); align-items: end;
-  margin-top: 4px; border-bottom: 1px solid var(--line-strong);
+.hv[data-who=none] .hv-mark { color: var(--text); }
+.hv-mark.asking { padding: 6px 12px; border-radius: var(--r-s); font-size: 16px; }
+@media (min-width: 641px) {
+  /* The sound of the room bites into the lower edge of the slab. Always the same height, so nothing below ever moves. */
+  .hv .now { height: 208px; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; border-radius: 0; padding: 52px var(--side) 0; }
+  .hv .now canvas { display: block; position: absolute; left: 0; bottom: 0; width: 100%; height: 46px; pointer-events: none; }
+  .hv .now-title { font-size: clamp(38px, 4.7vw, 80px); font-weight: 720; letter-spacing: -.045em; line-height: 1; padding-bottom: .08em; }
+  .hv .now-title.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: clamp(25px, 2.5vw, 42px); letter-spacing: -.035em; line-height: 1.05; white-space: normal; }
+  .hv .now-from { margin-top: 5px; font-size: 19px; }
+  .hv .keys { display: grid; grid-template-columns: 1fr auto auto auto 1fr; justify-items: center; margin-top: -24px; }
+  .hv .keys-prev { grid-column: 2; }
+  .hv .keys-play { grid-column: 3; }
+  .hv .keys-next { grid-column: 4; }
+  .hv .keys-bar { grid-area: 2 / 1 / 3 / 6; margin: 0; width: clamp(220px, 24vw, 380px); }
+  .hv .now-acts { flex-wrap: wrap; width: clamp(270px, 23vw, 350px); margin-top: -32px; }
+  .hv .now-again { order: 0; }
+  .hv .now-go { order: -1; flex: 1 0 100%; min-height: 66px; padding: 0 12px; font-size: clamp(18px, 1.5vw, 22px); }
+  .hv .now-more, .hv .now-acts .hv-select { flex: 1 1 0; min-height: 46px; padding: 0 12px; border-radius: 14px; font-size: 16px; }
+  .hv .now-acts .hv-select { padding-right: 24px; border: 2px solid var(--ink); }
 }
-/* Words or, for files, the position: the same height, so what is below never moves. */
-.hv-wave { display: grid; grid-template-rows: 36px auto; align-items: center; min-width: 0; }
-.hv-sub { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hv-flow > p { padding-bottom: 7px; line-height: 1.25; color: var(--text-2); }
-.hv-flow b { display: block; font-weight: 600; }
-.hv-flow small { display: block; font-size: 14px; }
-.flowing .hv-flow b { color: var(--text); }
-.hv-flow canvas { display: block; width: 100%; height: 40px; }
-.hv-head.ask .hv-flow { height: 0; margin: 0; overflow: hidden; }
 
-/* ------------------------------------------------------------------ host: attach and delay */
-.hv-left { display: flex; flex-direction: column; justify-content: space-between; gap: 20px; min-height: 0; }
+/* ------------------------------------------------------------------ room: how to join */
 .hv-qr {
   aspect-ratio: 1; padding: 7%; border-radius: var(--r-l); background: var(--panel); color: var(--bg);
   transition: opacity .3s;
@@ -195,105 +192,31 @@
 .hv-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .hv-links .btn { min-height: 40px; padding: 0 12px; font-size: 14px; }
 .asking { background: var(--text) !important; color: var(--bg) !important; }
-.hv-mark.asking { padding: 6px 12px; border-radius: var(--r-s); font-size: 16px; }
 
-.hv-delay h2 { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: var(--s-lead); }
-.hv-delay input[type=range] { margin-top: 8px; }
-.hv-delay .hv-small { min-height: 2.9em; margin-top: 8px; }
-
-/* ------------------------------------------------------------------ host: the choice */
-.hv-mid { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.hv-choice { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.hv-choice > p { margin-top: 14px; }
-.hv-choice h2 { margin-bottom: clamp(10px, 2vh, 22px); font-size: var(--s-title); font-weight: 650; }
-.hv-picks { flex: 1; display: grid; grid-auto-rows: minmax(min-content, 1fr); max-height: 780px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-.hv-choice .hv-herelabel { width: var(--here); margin: 0 0 6px auto; color: var(--text-3); font-size: var(--s-label); }
-.hv-choice { --here: 142px; }
-.hv-picks button {
-  display: grid; grid-template-columns: 58px minmax(0, 1fr) var(--here); align-content: center; column-gap: 0; padding: 6px 0 6px 14px;
-  border: 0; border-top: 1px solid var(--line); background: none; text-align: left;
-}
-.hv-picks button:last-child { border-bottom: 1px solid var(--line); }
-/* On a Mac the first one is what nearly everybody wants: any app. */
-.hv-picks.lead { grid-template-rows: minmax(min-content, 1.55fr); }
-.hv-picks.lead button:first-child { border-color: transparent; border-radius: var(--r-m); background: var(--panel); }
-.hv-picks.lead button:first-child:hover, .hv-picks.lead button:first-child.busy { background: var(--raised); }
-.hv-picks.lead button:first-child b { font-size: clamp(28px, 2.7vw, 48px); font-weight: 680; text-wrap: balance; }
-.hv-picks.lead button:first-child em { color: var(--text); }
-.hv-picks.lead button:first-child > span:last-of-type { padding-right: 14px; }
-.hv-picks.lead button:nth-child(2) { border-top-color: transparent; }
-.hv-picks button > .ico { grid-row: 1 / 3; justify-self: start; align-self: center; color: var(--text-2); }
-/* Can this computer itself play along? The same place in every row, and a no is written brighter. */
-.hv-picks em {
-  grid-area: 1 / 3; align-self: center; display: flex; align-items: center; gap: 8px;
-  color: var(--text-2); font-style: normal; font-size: 14px; line-height: 1.3;
-}
-.hv-picks em i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.hv-picks em.silent { color: var(--text); font-weight: 600; }
-.hv-picks b { font-size: clamp(20px, 2vw, 34px); font-weight: 640; letter-spacing: -.02em; line-height: 1.2; }
-.hv-picks button > span:last-of-type { grid-area: 2 / 2 / 3 / 4; color: var(--text-2); font-size: clamp(15px, 1.05vw, 19px); line-height: 1.4; }
-.hv-picks button:hover, .hv-picks .busy { background: var(--panel); }
-.hv-picks button:hover > .ico, .hv-picks .busy > .ico { color: var(--text); }
-.hv-picks button:focus-visible { outline-offset: -2px; }
-.hv-picks .busy > .ico, .hv-ahead .busy { animation: hv-wait 1.1s ease-in-out infinite alternate; }
-@keyframes hv-wait { to { opacity: .25; } }
-
-.hv-wrong {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; margin-bottom: 18px; padding: 14px 14px 14px 20px;
-  border-radius: var(--r-m); background: var(--text); color: var(--bg);
-}
-.hv-wrong > div:first-child { flex: 1 1 320px; }
-.hv-wrong .hv-does { flex-wrap: wrap; }
-.hv-wrong b { display: block; text-wrap: balance; line-height: 1.25; margin-bottom: 3px; font-size: var(--s-lead); font-weight: 650; }
-.hv-wrong p { line-height: 1.38; }
-.hv-wrong .btn { flex: none; border-color: var(--bg); }
-.hv-wrong .btn:hover { background: #fff; color: var(--bg); }
-.hv-wrong .btn.primary { background: var(--bg); color: var(--text); }
-.hv-wrong .quiet { border-color: transparent; color: var(--bg); padding: 0 10px; }
-.hv-wrong :focus-visible { outline-color: var(--bg); }
-
-/* ------------------------------------------------------------------ host: the room */
-.hv-room { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 14px; }
+/* ------------------------------------------------------------------ the rest: from above, lining up, delay */
+.hv-room { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 14px; }
 .room-slot { position: relative; flex: 1; min-height: 0; }
 .room-slot.missing { display: grid; place-items: center; padding: 32px; border: 1px solid var(--line); border-radius: var(--r-l); color: var(--text-2); text-align: center; }
-.hv-tune .btn { flex: none; white-space: nowrap; }
-/* Two lines of words or the picture of a check: the room above keeps its size whatever stands here. */
-.hv-heard { display: flex; align-items: flex-start; gap: 16px; height: 42px; margin-top: 8px; }
-.hv-heard p { flex: 1; line-height: 1.4; }
-.hv-tune.running p, .hv-tune.over p { color: var(--text); }
-.hv-marks { flex: none; }
-.hv-marks path { stroke: var(--line-strong); }
-.hv-marks rect { fill: var(--text); }
-
-/* ------------------------------------------------------------------ host: the devices */
-.hv-devices { display: flex; flex-direction: column; min-height: 0; --cols: 44px minmax(0, 1fr) clamp(118px, 11vw, 200px) 36px; }
+/* The delay looks after itself. Who wants to change it opens it here, over the room, and nothing moves. */
+.hv-delay { position: relative; margin-left: auto; }
+.hv-delay .btn { gap: 6px; }
+.hv-delaybox {
+  position: absolute; z-index: 5; right: 0; bottom: calc(100% + 10px); width: 372px; max-width: calc(100vw - 2 * var(--side));
+  padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--r-l); background: var(--bg);
+}
+.hv-delaybox .hv-small { min-height: 2.9em; margin: 10px 4px 0; }
+.hv-delaybox input[type=range] { display: block; margin: 10px 4px 0; width: calc(100% - 8px); }
+/* ------------------------------------------------------------------ room: who is here */
+@keyframes hv-wait { to { opacity: .25; } }
+.hv-devices { display: flex; flex-direction: column; min-height: 0; min-width: 0; --cols: 44px minmax(0, 1fr) clamp(118px, 11vw, 200px) 36px; }
 .surround .hv-devices { --cols: 44px minmax(0, 1fr) clamp(96px, 7.6vw, 130px) clamp(92px, 8.4vw, 160px) 36px; }
-.hv-verdict { margin-bottom: 14px; }
+.hv-verdict { min-height: 57px; margin-bottom: 14px; }
 .hv-count { font-size: var(--s-title); font-weight: 650; }
 .hv-stage { margin-top: 5px; color: var(--text-2); }
 
-/* This computer plays the original, ahead of everybody. The one thing on the page that is lit like a lamp. */
-.hv-ahead { flex: none; margin-bottom: 18px; padding: 14px 20px 6px; border-radius: var(--r-m); background: var(--text); color: var(--bg); }
-.hv-ahead ul { margin: 12px 0 0; padding: 0; list-style: none; }
-.hv-ahead li { display: grid; grid-template-columns: minmax(0, 1fr) 158px; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid rgb(14 15 17 / .2); }
-.hv-ahead b { display: block; font-size: var(--s-lead); font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
-.hv-ahead p { line-height: 1.38; text-wrap: pretty; }
-.hv-ahead li p { margin-top: 2px; }
-.hv-ahead p a, .hv-ahead .hv-link { color: inherit; font-weight: 600; text-underline-offset: 3px; }
-a.btn { color: inherit; text-decoration: none; }
-.hv-ahead .btn { padding: 0 10px; border-color: var(--bg); white-space: nowrap; }
-.hv-ahead .btn:hover { background: #fff; color: var(--bg); }
-.hv-ahead .btn.primary { background: var(--bg); color: var(--text); }
-.hv-ahead .btn.primary:hover { background: #2A2E33; color: var(--text); }
-.hv-ahead :focus-visible { outline-color: var(--bg); }
 .hv-row { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 10px; }
-.hv-labels { padding-bottom: 6px; color: var(--text-3); font-size: var(--s-label); }
-.hv-labels .c-name { grid-column: 2; }
-.hv-labels .c-vol { padding-left: 36px; }
 .c-role { display: none; }
 .surround .c-role { display: block; }
-.hv.picking .hv-devices { --cols: 44px minmax(0, 1fr) clamp(100px, 8.4vw, 170px) 36px; }
-.hv.picking .c-role { display: none; }
 .c-vol { display: flex; align-items: center; min-width: 0; }
 .c-name { min-width: 0; }
 
@@ -334,10 +257,6 @@ a.btn { color: inherit; text-decoration: none; }
 .muted .shape { opacity: .35; }
 .muted .c-vol input { opacity: .4; }
 .muted .c-vol .hv-round { color: var(--text); }
-.original .c-vol { opacity: .35; }
-.original .c-vol * { cursor: default; }
-.original .c-vol .hv-round:hover { background: none; }
-
 .hv-details { padding: 4px 0 18px 54px; }
 .hv-details dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; margin: 0 0 16px; }
 .hv-details .wide { grid-column: span 2; }
@@ -347,7 +266,6 @@ a.btn { color: inherit; text-decoration: none; }
 .hv-trim > div > .num { text-align: right; }
 .hv-details .hv-does { margin-top: 12px; }
 .hv-details .btn { min-height: 40px; padding: 0 14px; font-size: 14px; }
-.hv-alone { margin-top: 18px; max-width: 30em; color: var(--text-2); }
 
 /* ------------------------------------------------------------------ over everything */
 .hv-drop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(14 15 17 / .94); pointer-events: none; }
@@ -358,34 +276,27 @@ a.btn { color: inherit; text-decoration: none; }
 
 /* ------------------------------------------------------------------ narrower */
 @media (max-height: 760px) and (min-width: 1000px) {
-  .hv-head { min-height: 80px; padding-top: 6px; margin-bottom: 14px; }
-  .hv-flow { margin-top: 0; }
-  .hv-flow > p { padding-bottom: 4px; }
-  .hv-wave { grid-template-rows: 32px auto; }
-  .hv-flow canvas { height: 26px; }
+  .hv .now { height: 176px; padding-top: 46px; }
+  .hv .now canvas { height: 34px; }
+  .hv .now-acts { margin-top: -30px; }
+  .hv .now-go { min-height: 56px; }
+  .hv .now-more { min-height: 42px; }
+  .hv .now-title:not(.long) { font-size: min(4.7vw, 54px); }
   /* The picture of the room gives way first when something needs its place. */
   .room-slot .room { min-height: 200px; }
   .hv-list .hv-row { min-height: 58px; }
-  .hv-how { font-size: 14px; }
   .hv-verdict { margin-bottom: 8px; }
   .hv-stage { margin-top: 2px; }
-  .hv-ahead { margin-bottom: 10px; padding: 10px 16px 2px; }
-  .hv-ahead ul { margin-top: 8px; }
-  .hv-ahead li { padding: 8px 0; }
-  .hv-heard { margin-top: 6px; }
   .cut .hv-qr { width: 68%; }
-  .hv-picks button { padding: 3px 0 3px 14px; }
-  .hv-picks b { font-size: 20px; }
 }
 /* Not enough width for the place and the volume side by side: one above the other, so the names stay readable. */
 @media (min-width: 1000px) and (max-width: 1399px) {
-  .surround:not(.picking) .hv-devices { --cols: 44px minmax(0, 1fr) 128px 36px; }
-  .surround:not(.picking) .hv-list .hv-row { padding: 6px 0; }
-  .surround:not(.picking) .hv-list .hv-row > * { grid-row: 1 / 3; }
-  .surround:not(.picking) .hv-list .c-role { grid-area: 1 / 3; }
-  .surround:not(.picking) .hv-list .c-vol { grid-area: 2 / 3; height: 30px; }
-  .surround:not(.picking) .hv-list .hv-select { height: 30px; }
-  .surround:not(.picking) .hv-labels .c-vol { display: none; }
+  .surround .hv-devices { --cols: 44px minmax(0, 1fr) 128px 36px; }
+  .surround .hv-list .hv-row { padding: 6px 0; }
+  .surround .hv-list .hv-row > * { grid-row: 1 / 3; }
+  .surround .hv-list .c-role { grid-area: 1 / 3; }
+  .surround .hv-list .c-vol { grid-area: 2 / 3; height: 30px; }
+  .surround .hv-list .hv-select { height: 30px; }
 }
 @media (max-width: 1420px) {
   .hv-links { gap: 5px; }
@@ -394,71 +305,46 @@ a.btn { color: inherit; text-decoration: none; }
 @media (max-width: 1240px) {
   .hv-seg span { padding: 8px 0; }
   .hv-seg small { font-size: 13px; letter-spacing: -.01em; }
-  .hv-delay .hv-seg b { font-size: 13px; }
   .hv-count { font-size: 24px; }
-  .hv-tune .btn { padding: 0 12px; font-size: 14px; }
-  .hv-tune .btn .ico { display: none; }
-  .hv-choice { --here: 124px; }
-  .hv-picks b { font-size: 19px; }
-  .hv-picks.lead button:first-child b { font-size: 21px; }
-  .hv-wrong { padding: 12px 12px 12px 16px; margin-bottom: 14px; }
-  .hv-wrong .btn { padding: 0 12px; font-size: 14px; }
-  .hv-picks button { grid-template-columns: 50px minmax(0, 1fr) var(--here); }
-  .hv-picks em { gap: 6px; }
-  .hv-ahead b { font-size: 17px; }
-  .hv-marks svg { width: 92px; }
-  .hv-heard { gap: 12px; }
+  .hv .lineup .btn { padding: 0 12px; font-size: 14px; }
+
 }
 @media (max-width: 999px) {
-  .hv, .hv.picking { height: auto; min-height: 100dvh; --left: 240px; }
-  .hv-head, .hv-main { grid-template-columns: var(--left) minmax(0, 1fr); }
-  .hv-side { grid-column: 2; justify-content: flex-start; padding: 12px 0 10px; }
-  .hv-devices { grid-column: 1 / -1; margin-top: 32px; }
-  .hv .hv-devices, .hv.picking .hv-devices { --cols: 44px minmax(0, 1fr) 200px 36px; }
-  .hv.surround:not(.picking) .hv-devices { --cols: 44px minmax(0, 1fr) 124px 180px 36px; }
-  .room-slot { flex: none; height: min(64vw, 520px); }
+  .hv { height: auto; min-height: 100dvh; --left: 240px; }
+  .hv-main { grid-template-columns: var(--left) minmax(0, 1fr); row-gap: 32px; align-content: start; }
+  .hv-room { grid-column: 1 / -1; }
+  .hv .hv-devices { --cols: 44px minmax(0, 1fr) 150px 36px; }
+  .hv.surround .hv-devices { --cols: 44px minmax(0, 1fr) 112px 110px 36px; }
+  .room-slot { flex: none; height: min(56vw, 500px); }
   .hv-list { overflow: visible; }
 }
+@media (min-width: 641px) and (max-width: 999px) {
+  .hv .now-acts { width: 270px; }
+  .hv .keys-bar { width: 190px; }
+}
+/* A phone that opened the room: everything in one column, and the slab stays under the thumb. */
 @media (max-width: 640px) {
-  .hv, .hv.picking { padding: 0 18px max(24px, env(safe-area-inset-bottom)); }
-  /* One column: the name of the source, what it means, what to do with it, and then the sound. */
-  .hv-head { display: flex; flex-direction: column; align-items: stretch; min-height: 0; padding: 14px 0 0; margin-bottom: 22px; }
-  .hv-mark { align-self: flex-start; }
-  .hv-title { margin-top: 6px; font-size: 26px; }
-  .hv-head:not(.ask) .hv-flow, .hv-wave { display: contents; }
-  .hv-sub { white-space: normal; }
-  .hv-transport { margin-top: 4px; }
-  .hv-side { order: 1; padding: 12px 0 0; flex-wrap: wrap; }
-  .hv-flow > p { order: 2; margin-top: 16px; }
-  .hv-head.ask .hv-title { margin-bottom: 16px; }
-  .hv-flow canvas { order: 3; border-bottom: 1px solid var(--line-strong); }
-  .hv-main { display: flex; flex-direction: column; gap: 34px; }
-  .hv-left { display: contents; }
-  .hv-delay { order: 2; }
-  .hv-side .btn { padding: 0 14px; white-space: nowrap; }
-  .hv-picks button:first-child { border-top: 0; }
-  .picking .hv-mid { order: -2; }
-  .hv-devices { order: -1; margin: 0; }
-  .hv .hv-devices, .hv.picking .hv-devices { --cols: 44px minmax(0, 1fr) 100px 36px; }
-  .hv.surround:not(.picking) .hv-devices { --cols: 44px minmax(0, 1fr) 104px 36px 36px; }
-  .hv-ahead { padding: 14px 16px 6px; }
-  .hv-ahead li { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .hv-heard { height: auto; min-height: 42px; }
-  .surround:not(.picking) .hv-list .c-vol input { display: none; }
-  .hv-labels { display: none; }
-  .hv-attach { display: grid; grid-template-columns: 132px minmax(0, 1fr); column-gap: 18px; align-items: start; }
-  .hv-qr { grid-row: 1 / 3; border-radius: var(--r-m); }
-  .hv-code { margin: 0; font-size: 34px; }
-  .hv-offline, .hv-links { grid-column: 1 / -1; }
-  .hv-picks { grid-auto-rows: auto; max-height: none; }
-  .hv-picks button { padding: 13px 0; grid-template-columns: 50px minmax(0, 1fr); }
-  .hv-picks { overflow: visible; }
-  .hv-picks.lead button:first-child { margin: 0 -10px; padding: 14px 10px; }
-  .hv-picks button > .ico { grid-row: 1 / 4; align-self: start; }
-  .hv-herelabel { display: none; }
-  .hv-picks button > span:last-of-type { grid-area: 2 / 2; }
-  .hv-picks em { grid-area: 3 / 2; padding-top: 6px; }
-  .hv-picks em i { position: static; clip-path: none; font-style: normal; }
+  .hv { display: block; padding: 0 0 220px; }
+  .hv-mark, .hv[data-who] .hv-mark { position: static; margin: 12px var(--side) 0; color: var(--text); }
+  .hv .now { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; grid-template-columns: minmax(0, 1fr) auto auto; }
+  /* There are no controls to open here, so the position lies on the slab, in a row of its own. */
+  .hv .now .keys { display: contents; }
+  .hv .now-acts { flex-wrap: wrap; }
+  .hv .now-go { flex: 1 0 180px; }
+  .hv .taken .now-go, .hv .taken .now-again { flex: 1 0 0; }
+  .hv .now .keys-bar { display: grid; grid-column: 1 / -1; margin-block: -6px; }
+  .hv .now .keys input[type=range] { --device: var(--ink); --line-strong: rgb(14 15 17 / .28); }
+  .hv .now .keys input::-webkit-slider-thumb { background: var(--ink); }
+  .hv-main { display: flex; flex-direction: column; gap: 34px; padding-top: 8px; }
+  .hv .hv-devices { --cols: 44px minmax(0, 1fr) 100px 36px; }
+  .hv.surround .hv-devices { --cols: 44px minmax(0, 1fr) 104px 36px 36px; }
+  .surround .hv-list .c-vol input { display: none; }
+  .hv-join { display: grid; justify-items: center; text-align: center; }
+  .hv-qr { width: min(58vw, 250px); }
+  .hv-code { gap: .28em; margin: 14px 0 4px; font-size: 46px; }
+  .hv-links { justify-content: center; }
+  .hv-delay { margin-left: 0; }
+  .hv-delaybox { right: auto; left: 0; }
   .room-slot { height: 104vw; max-height: 460px; }
   .hv-details { padding-left: 0; }
   .hv-list .hv-select { padding: 0 20px 0 8px; font-size: 13px; }

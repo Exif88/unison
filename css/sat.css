@@ -1,4 +1,4 @@
-/* Satellite view: this screen is a light in the room.
+/* A device that joined: this screen is a light in the room.
    One picture runs through all of it, taken from written music, where "unison" is two noteheads side by side on one
    line. This device is a notehead. Hollow = silent, filled = it sounds, and when it sounds it fills the whole screen.
    The line sits at half the height on every phone, so phones lying side by side share it.
@@ -12,12 +12,21 @@
   --go: min(74vw, 40vh, 460px);               /* width of the note to tap; tilted it reaches .38 of that up and down */
   --deep: color-mix(in oklab, var(--device) 34%, #08080A);  /* the corners the note does not reach */
   --mid: color-mix(in oklab, var(--device) 68%, #08080A);
+  --dock: 172px;                             /* the slab at the bottom, measured by the page */
   --safe-t: max(20px, env(safe-area-inset-top));
   --safe-b: max(20px, env(safe-area-inset-bottom));
   --safe-x: max(24px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 .sat [hidden] { display: none !important; }
 .sat .btn { min-height: 56px; padding: 0 16px; font-size: 17px; white-space: nowrap; }
+
+/* What plays lies at the bottom, above everything but the sheet and the flash. */
+.sat .now { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; transition: opacity .6s, filter .6s; }
+/* Nobody plays: only words and a button on the dark screen. The note may reach behind them where it does not touch them. */
+@media (max-aspect-ratio: 13/10) { .sat .now[data-who=none] .now-wash:only-of-type { background: none !important; } }
+.sat[data-dim] .now { filter: brightness(.5); }
+.sat[data-returning] .now { opacity: 0; pointer-events: none; }
+.sat[data-dark]:not([data-open]) .now { opacity: 0; pointer-events: none; }
 
 /* the staff line */
 .sat-line { position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: var(--line-strong); }
@@ -56,7 +65,7 @@
 .sat[data-note=hollow] .sat-state { color: var(--text); }
 
 .sat-hint {
-  position: absolute; left: 50%; bottom: calc(var(--safe-b) + 8px); transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: calc(var(--dock) + 14px); transform: translateX(-50%);
   padding: 10px 18px; border-radius: 99px; background: #0E0F11; color: var(--text); white-space: nowrap;
   pointer-events: none; transition: opacity .6s;
 }
@@ -175,16 +184,19 @@
 
 /* ---------------------------------------------------------------- the controls */
 .sat-sheet {
-  position: absolute; z-index: 3; left: 50%; bottom: 0; width: min(100%, 520px); max-height: 92%; overflow-y: auto;
-  overscroll-behavior: contain; padding: 22px max(20px, env(safe-area-inset-right)) var(--safe-b) max(20px, env(safe-area-inset-left));
+  position: absolute; z-index: 2; left: 50%; bottom: calc(var(--dock) - 26px); width: min(100%, 520px); max-height: calc(100% - var(--dock)); overflow-y: auto;
+  overscroll-behavior: contain; padding: 22px max(20px, env(safe-area-inset-right)) 46px max(20px, env(safe-area-inset-left));
   display: grid; gap: 20px;
   background: var(--panel); border-radius: 26px 26px 0 0;
-  transform: translate(-50%, 102%); visibility: hidden;
+  transform: translate(-50%, calc(102% + var(--dock))); visibility: hidden;
   transition: transform .32s var(--ease), visibility 0s .32s;
 }
 .sat-sheet.open { transform: translate(-50%, 0); visibility: visible; transition-delay: 0s; }
 .sat-sheet h2 { font-size: 17px; letter-spacing: -.01em; }
 
+/* Play and next stay on the slab, right below; here is only the position. */
+.sat-sheet .keys button { display: none; }
+.sat-sheet .keys-bar { flex: 1; height: 28px; }
 .sat-vol { display: grid; grid-template-columns: 68px 1fr; gap: 10px; }
 .sat-mute { min-height: 68px !important; padding: 0 !important; background: var(--raised); border-color: transparent; }
 .sat-mute[aria-pressed=true] { background: var(--device); color: var(--on-device); }
@@ -214,7 +226,9 @@
 .sat .sat-steps .btn:active { background: var(--line-strong); }
 .sat-tip { color: var(--text-2); }
 
-.sat-foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.sat .lineup-go { flex: 1 1 auto; min-height: 60px; }
+.sat .lineup > p { margin-top: 12px; font-size: 16px; }
+.sat-foot { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .sat .sat-foot .btn { padding: 0 2px; min-height: 52px; font-size: 15px; }
 .sat-foot .btn[aria-pressed=true], .sat-foot .btn[aria-expanded=true] { background: var(--raised); border-color: var(--text-3); }
 .sat-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px 20px; margin: 0; }
@@ -246,10 +260,16 @@
   .sat-words p + p { margin-top: 2px; }
   .sat-acts { right: 52%; justify-content: start; }
 
-  .sat-sheet { left: auto; right: 0; bottom: 0; top: 0; max-height: none; width: min(56%, 440px); border-radius: 26px 0 0 26px; gap: 14px; padding-top: 18px; align-content: start; transform: translateX(102%); }
+  .sat-sheet { left: auto; right: 0; bottom: var(--dock); top: 0; max-height: none; width: min(56%, 440px); border-radius: 26px 0 0 26px; gap: 14px; padding-top: 18px; align-content: start; transform: translateX(102%); }
   .sat-sheet.open { transform: none; }
   .sat-tip { display: none; }
   .sat .sat-steps .btn { min-height: 52px; }
+}
+
+@media (max-height: 720px) and (max-aspect-ratio: 13/10) {
+  .sat-tip { display: none; }
+  .sat-sheet { gap: 16px; padding-top: 18px; padding-bottom: 42px; }
+  .sat-facts { row-gap: 4px; }
 }
 
 /* On a tablet or a computer everything is seen from further away. */
@@ -264,7 +284,7 @@
   .sat-bar { width: 7px; height: 200px; margin: -100px 0 0 -3.5px; }
   .sat-wait[data-step=blocked] .sat-host { transform: translateX(126px); }
   .sat-wait[data-step=blocked] .sat-mine { transform: translateX(-126px); }
-  .sat-sheet { bottom: 24px; border-radius: 26px; padding: 26px; transform: translate(-50%, calc(100% + 40px)); }
+  .sat-sheet { bottom: calc(var(--dock) + 20px); border-radius: 26px; padding: 26px; transform: translate(-50%, calc(100% + var(--dock) + 40px)); }
 }
 /* Wide: the controls stand beside the name, not below it. */
 @media (min-aspect-ratio: 13/10) and (min-height: 521px) {
