@@ -147,10 +147,12 @@ class Page:
         return False
 
 
-# What Spotify's page shows about itself. The button's label is the only sign that tells playing from paused.
+# What Spotify's page shows about itself. The button's label is the only sign that tells playing from paused. The page also
+# mirrors what the same account plays on another device, a phone in somebody's pocket for example: "Playing on iPhone".
 HEARS = '''(() => {
+  const away = [...document.querySelectorAll('[data-testid="now-playing-bar"] button')].some(e => /^(playing|listening) on /i.test(e.textContent.trim()));
   const b = document.querySelector('[data-testid="control-button-playpause"]'), m = navigator.mediaSession.metadata;
-  return { plays: !!b && /paus/i.test(b.ariaLabel || ''), song: m?.title || '', artist: m?.artist || '',
+  return { away, plays: !away && !!b && /paus/i.test(b.ariaLabel || ''), song: m?.title || '', artist: m?.artist || '',
     login: !document.querySelector('[data-testid="user-widget-link"]') && !!document.querySelector('[data-testid="login-button"]') };
 })()'''
 PAUSE = '''(() => {
@@ -168,7 +170,8 @@ class Home:
     def __init__(self, chrome, site, state):
         self.chrome, self.site, self.state = chrome, site, state
         self.spotify = self.room = None
-        self.plays = False          # Spotify, at the last look
+        self.plays = False          # Spotify, here, at the last look
+        self.heard = False          # its sound has really come through here since it was started
         self.by = None              # who plays in the room, at the last look
         self.told = None            # the title given to the room
         self.offered = None
@@ -231,6 +234,12 @@ class Home:
             log('the sound of the Spotify tab was not to be had:', problem)
         self.told = None
 
+    def pause_spotify(self):
+        """Only what was heard here. The same button would also pause the music on the person's own phone."""
+        if self.heard:
+            self.spotify.run(PAUSE)
+            self.heard = False
+
     def look(self):
         t = time.monotonic()
         try:
@@ -264,9 +273,13 @@ class Home:
             self.take_spotify()                       # started in the Spotify app: that is what everybody hears now
             log('Spotify plays')
         elif s['plays'] and r['by'] not in (None, 'tab') and r['by'] != self.by:
-            self.spotify.run(PAUSE)                   # somebody in the room put on something else
+            self.pause_spotify()                      # somebody in the room put on something else
             log('something else plays, Spotify pauses')
             s['plays'] = False
+        elif s['away'] and r['by'] == 'tab':
+            self.room.run('unison.stopSource(), 1')   # it went on to another device
+            log('Spotify plays on another device')
+        self.heard = s['plays'] and (self.heard or (r['by'] == 'tab' and r['live']))
         self.plays, self.by = s['plays'], r['by']
 
         if r['here'] or not (r['by'] and r['live']):
@@ -275,7 +288,7 @@ class Home:
             log('nobody listens, it pauses')
             self.company = t
             self.room.run("unison.transport?.('pause'), 1")
-            self.spotify.run(PAUSE)
+            self.pause_spotify()
 
         title = f"{s['song']}, {s['artist']}" if s['song'] and s['artist'] else s['song']
         if r['by'] == 'tab' and title and title != self.told:
