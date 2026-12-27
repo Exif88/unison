@@ -6,6 +6,10 @@ export const FRAME = 480; // 10 ms: short enough for films, long enough for Opus
 export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export const CODE_LENGTH = 6;
 
+// Lining the devices up while the music plays (js/sync/check.js), instead of with chirps. Off: in the lab it has moved a
+// device by 1.5 ms that was right before. It must never do that.
+export const LINE_UP_DURING_MUSIC = false;
+
 export const DELAY = {
   min: 40,
   max: 2000,

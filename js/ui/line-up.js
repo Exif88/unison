@@ -2,6 +2,7 @@
 // silence the devices click in turn, which only the device that arranges the room can start. Afterwards one sentence with
 // what was measured, because "in sync" is a promise to the ear.
 import { h, hide, icon, put } from './bits.js';
+import { LINE_UP_DURING_MUSIC } from '../config.js';
 
 export const TOGETHER = 15;  // ms between the first and the last sound that still pass for one: 5 m of air make as much
 const ECHO = 40;             // from here on music is heard twice
@@ -42,11 +43,13 @@ export function createLineUp({ session, more = null }) {
   const el = h('div', { class: 'lineup' }, h('div', { class: 'lineup-row' }, button, stop, more), words);
 
   const plays = s => ['live', 'playing'].includes(s.phase);
+  // The music itself is enough to line them up by, or it makes room for the clicks.
+  const byMusic = s => plays(s) && LINE_UP_DURING_MUSIC;
   function start() {
     const { state } = session;
     if (state.lineup) session.dismissLineUp();
     if (state.tuning) session.dismissTuning();
-    if (plays(state)) session.lineUp(); else session.tune();
+    if (byMusic(state)) session.lineUp(); else session.tune?.();
   }
   function end() {
     const { state } = session, runs = isLiningUp(state);
@@ -80,7 +83,7 @@ export function createLineUp({ session, more = null }) {
       const { lineup, tuning, devices } = state;
       const running = isLiningUp(state), over = !running && !!(lineup || tuning);
       const count = devices.filter(d => d.state === 'ok' || d.state === 'late').length;
-      const music = plays(state), able = state.can.mic && count > 1 && (music || !!session.tune);
+      const music = byMusic(state), able = state.can.mic && count > 1 && (music || !!session.tune);
       const now = running ? lineup || tuning : null;
       fill.style.transform = `scaleX(${now?.total ? Math.min(1, now.done / now.total).toFixed(3) : 0})`;
 
@@ -88,7 +91,8 @@ export function createLineUp({ session, more = null }) {
         : !state.can.mic ? 'This device has no microphone to listen with.'
           : count < 2 ? 'Once a second device is here, the microphone can line them up.'
             : music ? tuned ? 'Do it again when somebody moves far.' : 'Lay this device where you sit. Each one goes silent for a moment.'
-              : session.tune ? 'Nothing plays, so each device clicks in turn. Quiet, please.' : 'Play something first: it listens to the music.';
+              : session.tune ? tuned ? 'Do it again when somebody moves far.' : `Lay this device where you sit.${plays(state) ? ' The music makes room' : ' Quiet, please'}: each one clicks in turn.`
+                : LINE_UP_DURING_MUSIC ? 'Play something first: it listens to the music.' : 'The device that opened the room can line them up.';
       const name = running ? 'Listening' : over || tuned ? 'Line up again' : 'Line up all speakers';
       const key = [text, name, lead, running, over, able].join('|');
       if (key === seen) return;

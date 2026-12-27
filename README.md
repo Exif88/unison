@@ -2,26 +2,30 @@
 
 Play something on one device and hear it from all of them, in sync.
 
-One device plays: a browser tab (Spotify's web player, YouTube, SoundCloud, anything), your own files, a microphone or
-line-in. The others open the same page, scan the code and are speakers from then on. No app, no account.
+Everybody opens the same page and is a speaker from then on. Anybody can put something on, from any device, and take over
+from somebody else; it stays in sync. No app, no account.
 
 **Open it:** <https://exif88.github.io/unison/>
 
-1. On the notebook, in Chrome or Edge: *Choose what to play*, then a tab. Leave *Also share tab audio* on.
-2. On each phone: scan the code and tap *Attach*.
-3. *Tune with the microphone* once, with the notebook where you sit. Phones and Bluetooth speakers hide how late they
-   are; the microphone hears it.
+1. On one device: open a room. The others scan the code and tap *Join*.
+2. *Play something from here*, on whichever device: paste a link, or choose what this device can play.
+3. *Line up all speakers* once, on the device that opened the room, laid where you sit. Phones and Bluetooth speakers hide
+   how late they are; the microphone hears it.
 
 ## Good to know
 
-- **Spotify:** use the web player, open.spotify.com, in a tab. Its app cannot be used: only a browser tab can be held
-  back, so that this computer plays at the same moment as everybody else.
+- **YouTube, SoundCloud, Spotify, Vimeo, Mixcloud:** paste the link, also on a phone. A computer with Chrome or Edge in the
+  room plays it in a small player window and everybody hears it. Chrome asks once whether the window may be shared.
+- **Any browser tab:** on a computer with Chrome or Edge. The tab is silenced and comes back in sync with everybody else.
+  Whole songs from Spotify with your own account are best played this way, from open.spotify.com.
+- **Not possible:** the sound of an app, or of the whole computer, and on a phone the sound of another app or tab. No
+  browser lets a page hear those, or hold them back.
+- **A phone alone** plays its own files, radio, and sound addresses that are open to web pages.
 - **Films:** choose the *Film* delay, or *Watch here in sync*: the picture is then shown exactly as late as the sound.
   Services with copy protection may show a black picture there.
 - **Surround:** switch to *Surround* and drag the devices to where they stand. Sound in a browser is stereo, so the back
   speakers get the room and echo that is in the recording, not a real 5.1 track.
-- **Who can play:** Chrome or Edge on a computer for tabs. A phone can play its own files. Attaching works in every
-  current browser, on iPhones from iOS 16.4. Before iOS 26 an iPhone gets the sound uncompressed, about 700 MB an hour.
+- **Which browsers:** joining works in every current one, on iPhones from iOS 16.4. Before iOS 26 an iPhone gets the sound uncompressed, about 700 MB an hour.
 - **Away from home:** devices connect directly wherever they can: the same Wi-Fi, one phone's hotspot, and some mobile
   networks. Where a mobile network blocks that, the sound goes through a small relay at the author's home, encrypted, with
   limits and no promises. Your own is one file, see [relay/](relay/README.md). Sitting together, one phone's hotspot
