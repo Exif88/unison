@@ -1,0 +1,36 @@
+[Unit]
+Description=Unison player: a room that is always open, and plays (hidden Chrome)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# player.env may hold UNISON_ARGS=--login while somebody logs in to Spotify, see README.md.
+EnvironmentFile=-/srv/unison/home/player.env
+Environment=HOME=/var/lib/unison-player
+ExecStart=/usr/bin/python3 -I /srv/unison/home/player.py --chrome /opt/google/chrome/chrome --state /var/lib/unison-player $UNISON_ARGS
+Restart=always
+RestartSec=10
+TimeoutStopSec=20
+KillMode=mixed
+# Sound cannot wait.
+Nice=-5
+MemoryMax=2500M
+
+# Its own user, made for it. It keeps one folder (the login and the code of the room) and sees nothing else of the machine.
+DynamicUser=yes
+StateDirectory=unison-player
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
