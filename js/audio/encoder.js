@@ -5,7 +5,7 @@
 // Two timelines meet here. The context counts samples, perfectly even; the page's clock tells real time, and messages
 // reach the page with some delay each. CaptureClock joins them: the even count, laid on real time.
 import { RATE, FRAME } from '../config.js';
-import { now } from '../time.js';
+import { now, origin } from '../time.js';
 import { encodePacket, CODEC_OPUS, CODEC_PCM, FLAG_START } from '../net/packet.js';
 
 const PER_MS = RATE / 1000;
@@ -268,7 +268,7 @@ export class Encoder {
 
   #frame({ end, epoch, data, sum, peak }, arrival) {
     const s = this.#ctx.getOutputTimestamp?.();
-    const out = s?.performanceTime > 0 ? performance.timeOrigin + s.performanceTime - s.contextTime * 1000 : null;
+    const out = s?.performanceTime > 0 ? origin + s.performanceTime - s.contextTime * 1000 : null;
     if (this.#clock.add(end, arrival, out)) this.#fresh = true;
     if (!data) return;
     if (epoch === this.#epoch && this.#input) this.#take(new Float32Array(data), end - FRAME, sum, peak);

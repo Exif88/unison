@@ -1,6 +1,8 @@
 // The room from above: you in the middle, the screen at the top, every device a light where it really stands.
 //
-//   createRoomMap(el, handlers) → { update(devices, { layout, selected }), destroy() }
+//   createRoomMap(el, handlers) → { update(devices, { layout, selected, ahead }), destroy() }
+//     ahead                  ms by which a device that plays the original (device.original) is heard before the others;
+//                            0 = its volume is turned down
 //     onmove(id, { x, y })   once, when a device is put down (or moved by an arrow key)
 //     onrole(id, role)       in surround, already while dragging: the sound may change under the finger
 //     onselect(id | null)    a tap on a device, or on the empty floor
@@ -20,7 +22,7 @@ const GLYPHS = {
 };
 
 const STATUS = {
-  joining: 'Attaching', syncing: 'Getting in sync', late: 'Falling behind', away: 'Away', waiting: 'Needs a tap',
+  joining: 'Attaching', syncing: 'Getting in time', late: 'Falling behind', away: 'Away', waiting: 'Needs a tap',
 };
 
 // Where devices appear, in this order: a full surround room first, then beside you, then the gaps.
@@ -69,7 +71,7 @@ export function createRoomMap(el, handlers = {}) {
   const pen = canvas.getContext('2d');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const nodes = new Map();     // id → what is on screen
-  let devices = [], layout = 'party', selected = null;
+  let devices = [], layout = 'party', selected = null, ahead = 0;
   let room = null;             // measured geometry, null while there is no space
   let drag = null;             // { node, dx, dy, startX, startY, from, moved }
   let keyed = null;            // the device just moved by arrow keys: its area stays lit for a moment
@@ -257,8 +259,9 @@ export function createRoomMap(el, handlers = {}) {
   const roleOf = n => (layout !== 'surround' ? 'all' : n.d.role === 'sub' ? 'sub'
     : inHand(n) || !n.d.role ? roleForPosition(n.pos) : n.d.role);
 
-  function update(next, { layout: wanted = layout, selected: chosen = null } = {}) {
+  function update(next, { layout: wanted = layout, selected: chosen = null, ahead: by = 0 } = {}) {
     layout = wanted;
+    ahead = by;
     selected = chosen;
     devices = next;
     root.dataset.layout = layout;
@@ -281,7 +284,7 @@ export function createRoomMap(el, handlers = {}) {
       if (was.color !== d.color) n.el.style.setProperty('--device', d.color);
       if (was.kind !== d.kind) n.disc.innerHTML = glyph(d.kind);
       n.el.dataset.state = d.state;
-      n.el.toggleAttribute('data-muted', !!d.muted && !d.original);
+      n.el.toggleAttribute('data-muted', isMuted(d));
       n.el.toggleAttribute('data-selected', d.id === selected);
       if (drag?.node === n) continue; // the finger knows better
       const pos = placed(d) ? { x: clamp(d.x, -1, 1), y: clamp(d.y, -1, 1) } : null;
@@ -297,18 +300,29 @@ export function createRoomMap(el, handlers = {}) {
     if (again) arrange(); else wake();
   }
 
+  const isMuted = d => (d.original ? !ahead : !!d.muted);
+
+  // A device that keeps to the clock but was never tuned may still be heard late, and its name says so. Only where there
+  // is something to line it up with.
+  function statusOf(d, several) {
+    if (d.original) return ahead ? `${ahead} ms ahead` : 'Volume at zero';
+    if (d.muted && ['ok', 'late', 'syncing'].includes(d.state)) return 'Muted';
+    return STATUS[d.state] || (several && !d.tuned ? 'Not tuned yet' : '');
+  }
+
   // Everything written next to the devices. Returns true when a name changed its size.
   function words() {
     let changed = false;
+    const several = !ahead && shown().filter(n => n.d.state === 'ok' && !isMuted(n.d)).length > 1;
     for (const n of shown()) n.role = roleOf(n);
     const roles = audibleRoles(shown().map(n => ({ ...n.d, role: n.role })));
     for (const n of shown()) {
       const { d } = n;
       n.zones = roleZones(n.role, { roles });
       n.words = roleName(n.role, { roles });
-      const status = d.original ? 'Plays the original' : d.muted && ['ok', 'late', 'syncing'].includes(d.state) ? 'Muted' : STATUS[d.state];
+      const status = statusOf(d, several);
       const surround = layout === 'surround';
-      const what = surround && inHand(n) ? n.words : status || (surround ? n.words : '');
+      const what = surround && (inHand(n) || !status || (d.state === 'ok' && !d.original && !d.muted)) ? n.words : status;
       if (n.name.textContent !== d.name) { n.name.textContent = d.name; changed = true; n.tagSize = null; }
       if (n.what.textContent !== what) { n.what.textContent = what; changed = true; n.tagSize = null; }
       const where = roleName(roleForPosition(n.pos)).toLowerCase();
@@ -458,7 +472,7 @@ export function createRoomMap(el, handlers = {}) {
   // How far a device is out of step, in ms. One that is syncing wanders; when it is in sync this falls to nothing and
   // its light and waves slide into those of the others.
   function lagOf(n, t) {
-    if (calm.matches || n.gone) return 0;
+    if (calm.matches || n.gone || n.d.original) return 0;
     if (n.d.state === 'syncing' || n.d.state === 'joining') return 190 + 110 * Math.sin(t / 420 + n.phase);
     return n.d.state === 'late' ? 130 : 0;
   }
@@ -476,7 +490,7 @@ export function createRoomMap(el, handlers = {}) {
     for (const n of nodes.values()) {
       const far = Math.hypot(n.tx - n.px, n.ty - n.py);
       if (far > 0.3) { n.px += (n.tx - n.px) * follow; n.py += (n.ty - n.py) * follow; moving = true; } else { n.px = n.tx; n.py = n.ty; }
-      const sounding = !n.gone && (!n.d.muted || n.d.original) && ['ok', 'late', 'syncing', 'joining'].includes(n.d.state);
+      const sounding = !n.gone && !isMuted(n.d) && ['ok', 'late', 'syncing', 'joining'].includes(n.d.state);
       const power = sounding ? (0.45 + 0.55 * (n.d.gain ?? 1)) * (n.d.state === 'joining' ? 0.5 : 1) : 0;
       n.power += (power - n.power) * (calm.matches ? 1 : 1 - Math.exp(-dt / 220));
       if (Math.abs(power - n.power) > 0.004) moving = true;
@@ -517,7 +531,7 @@ export function createRoomMap(el, handlers = {}) {
     const crowd = 1 / Math.sqrt(Math.max(1, all.length / 3));
     const reach = short * 0.52 * (0.35 + 0.65 * crowd);
     for (const n of all) {
-      const g = calm.matches ? 0.45 : glowAt(t - n.lag);
+      const g = calm.matches || n.d.original ? 0.45 : glowAt(t - n.lag); // the original breathes at another moment
       n.now = g;
       const r = reach * (0.8 + 0.45 * g) * (0.6 + 0.4 * n.power);
       pen.globalAlpha = (0.42 + 0.5 * g) * n.power;
@@ -527,9 +541,10 @@ export function createRoomMap(el, handlers = {}) {
     for (const n of all) {
       pen.strokeStyle = n.d.color;
       for (const start of waves) {
-        const p = (t - start - n.lag) / WAVE_LIFE;
-        if (p <= 0 || p >= 1) continue;
-        pen.globalAlpha = 0.5 * (1 - p) ** 2 * n.power * (0.45 + 0.55 * crowd);
+        // The original has sent out the same beat already: its ring is that much further on its way.
+        const since = t - start - n.lag, p = (since + (n.d.original ? ahead : 0)) / WAVE_LIFE;
+        if (since <= 0 || p >= 1) continue;
+        pen.globalAlpha = 0.5 * (1 - p) ** 2 * n.power * (0.45 + 0.55 * crowd) * Math.min(1, since / 90);
         pen.lineWidth = 2 - p;
         pen.beginPath();
         pen.arc(n.px, n.py, disc / 2 + p * short * 0.6, 0, 7);

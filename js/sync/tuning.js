@@ -157,7 +157,14 @@ const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl:
 // Many Bluetooth speakers have a microphone, and computers like to make it the default. Opening it turns the speaker into
 // a telephone with another sound and another delay, so the tuning would be right only while it runs. Chrome writes
 // "(Bluetooth)" and "(Built-in)" behind the names, which can be read once the microphone is allowed.
-async function getMic() {
+export async function getMic() {
+  try { return await pickMic(); } catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw new TuningError('mic-denied', 'The microphone was not allowed.');
+    throw new TuningError('mic-missing', 'No microphone could be opened: ' + e.message);
+  }
+}
+
+async function pickMic() {
   const media = navigator.mediaDevices;
   const stream = await media.getUserMedia({ audio: RAW });
   if (!/bluetooth/i.test(stream.getAudioTracks()[0]?.label)) return stream;
@@ -172,14 +179,7 @@ async function getMic() {
 const loaded = new WeakMap(); // context → promise: a processor can be registered only once per context
 
 async function openMic({ ctx, micStream, now, signal }) {
-  let stream = micStream;
-  if (!stream) {
-    try { stream = await getMic(); }
-    catch (e) {
-      if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw new TuningError('mic-denied', 'The microphone was not allowed.');
-      throw new TuningError('mic-missing', 'No microphone could be opened: ' + e.message);
-    }
-  }
+  const stream = micStream || await getMic();
   const recording = new Recording(ctx.sampleRate);
   const mic = { rate: ctx.sampleRate, onblock: null, onfail: null, until: () => recording.until(), read: (a, b) => recording.read(a, b) };
   let node = null, input = null, watch = 0;

@@ -5,7 +5,7 @@
 // A source that ends by itself (sharing stopped, cable pulled) calls `onended`.
 //
 // Errors carry a `code`: 'capture-unsupported', 'capture-denied', 'no-audio', 'mic-denied', 'mic-missing',
-// 'file-unsupported'. `system: true` on one means macOS or Windows refused, not the person in the browser's dialog.
+// 'file-unsupported', 'not-a-tab'. `system: true` on one means macOS or Windows refused, not the person in the browser's dialog.
 import { RATE } from '../config.js';
 
 const makers = { tab: tabSource, file: fileSource, mic: micSource, test: testSource };
@@ -19,26 +19,27 @@ const fail = (code, message, more) => Object.assign(new Error(message), { code, 
 
 const base = { surface: null, videoTrack: null, hasVideo: false, media: null, file: null, controls: null, oncontrols: null };
 
-// ---- a tab, a window, the whole computer -------------------------------------------------------------------------
+// ---- a browser tab -----------------------------------------------------------------------------------------------
+// Only a tab, never a window or the whole computer: the browser can hold a tab back, so this device plays the same
+// delayed copy as everybody else. Anything else would be heard here at once and from the others later.
 
-async function tabSource({ ctx, onended, surface: wanted }) {
+async function tabSource({ ctx, onended }) {
   const devices = navigator.mediaDevices;
   if (!devices?.getDisplayMedia) throw fail('capture-unsupported', 'This browser cannot share the sound of a tab.');
 
   const options = {
     video: {
       width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 },
-      ...(wanted ? { displaySurface: wanted } : {}), // which page of Chrome's window opens first, no more than that
+      displaySurface: 'browser',
     },
     audio: {
       suppressLocalAudioPlayback: true, // a tab: silent here, because it comes back delayed from our own player
-      restrictOwnAudio: true,           // the whole computer: everything but this browser, or we would hear ourselves
       echoCancellation: false, noiseSuppression: false, autoGainControl: false,
       channelCount: 2, sampleRate: RATE,
     },
-    systemAudio: 'include', windowAudio: 'window', surfaceSwitching: 'include', selfBrowserSurface: 'exclude',
-    monitorTypeSurfaces: 'include',
-    audioSelection: 'preferred', // the switch for the sound starts out on, also for windows and the whole computer
+    systemAudio: 'exclude', windowAudio: 'exclude', monitorTypeSurfaces: 'exclude', selfBrowserSurface: 'exclude',
+    surfaceSwitching: 'include',
+    audioSelection: 'preferred', // the switch for the sound starts out on
   };
   // Stay on this page after the choice: the code for the other devices is here.
   if (typeof CaptureController === 'function' && 'setFocusBehavior' in CaptureController.prototype) {
@@ -62,25 +63,31 @@ async function tabSource({ ctx, onended, surface: wanted }) {
 
   const audio = stream.getAudioTracks()[0];
   const video = stream.getVideoTracks()[0] || null;
-  const surface = () => video?.getSettings().displaySurface || null;
+  const isTab = video?.getSettings().displaySurface === 'browser';
+  // Chrome's window still offers windows. Those cannot be held back, whatever Chrome says about them.
+  if (video && !isTab) {
+    for (const t of stream.getTracks()) t.stop();
+    throw fail('not-a-tab', 'That was not a browser tab.');
+  }
   if (!audio || audio.readyState === 'ended') {
-    const where = surface();
     for (const t of stream.getTracks()) t.stop();
     // Safari and Firefox share pictures only, whatever is ticked.
     if (!audio && !devices.getSupportedConstraints().suppressLocalAudioPlayback) {
       throw fail('capture-unsupported', 'This browser shares the picture of a tab, but not its sound.');
     }
-    // Chrome hands over a track that is already over when macOS refuses the sound of the computer.
-    throw fail('no-audio', 'The sound was not shared.', { surface: where, system: !!audio });
+    throw fail('no-audio', 'The sound was not shared.', { system: !!audio });
+  }
+
+  if (!isTab || audio.getSettings().suppressLocalAudioPlayback !== true) {
+    for (const t of stream.getTracks()) t.stop();
+    throw fail('capture-unsupported', 'This browser cannot hold a tab back.');
   }
 
   const node = ctx.createMediaStreamSource(new MediaStream([audio]));
   audio.addEventListener('ended', () => onended());
   return {
     ...base, kind: 'tab', node,
-    get title() { return { browser: 'A tab', window: 'A window', monitor: 'This computer' }[surface()] || 'Shared sound'; },
-    get surface() { return surface(); },
-    get localMuted() { return surface() === 'browser' && audio.getSettings().suppressLocalAudioPlayback === true; },
+    title: 'A tab', surface: 'browser', localMuted: true,
     videoTrack: video, hasVideo: !!video,
     stop() {
       node.disconnect();

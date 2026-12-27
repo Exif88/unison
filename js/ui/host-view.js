@@ -6,6 +6,8 @@ import { mountTooltips } from './tooltip.js';
 
 const HEARD = 0.0005;     // louder than this on a device = something comes out of it
 const BAR_STEP = 11, BAR_GAP = 5; // px, in the strip
+const TOGETHER = 15;      // ms between the first and the last sound that still pass for one: 5 m of air make as much
+const ECHO = 40;          // from here on music is heard twice
 const FRAME_MS = 32;      // the lights and the level are drawn about 30 times a second
 const SPEAK_MS = 1600;    // how long a button says "Copied"
 const OFFLINE_MS = 4000;  // finding the meeting point at the start takes a moment, that is no news
@@ -16,10 +18,11 @@ const ROLES = [
   ['rear-left', 'Back left'], ['rear-right', 'Back right'], ['sub', 'Bass'],
 ];
 
+// "In sync" is a promise to the ear, and only the microphone can make it. A device that is 'ok' keeps to the clock; how late
+// its speaker is, nobody knows before the tuning. See about() and headline().
 const STATES = {
   joining: 'Attaching',
-  syncing: 'Getting in sync',
-  ok: 'In sync',
+  syncing: 'Getting in time',
   late: 'Falling behind',
   waiting: 'Tap the screen on this device',
   away: 'Gone, may come back',
@@ -87,8 +90,26 @@ export function mountHost(root, session, { goHome }) {
   let retry = null;         // what "try again" does after an error
   let selected = null;
   let opened = null;        // the device whose details are unfolded
+  let silenced = false;     // the person says that this computer's own volume is at zero; no page can see that
+  let asked = new Set();    // devices the microphone has listened to: no more asking to tune them
   let gone = false;
   const rows = new Map();
+
+  // What reaches the ear, as far as anybody knows. ahead: this computer plays the original, that much before the others.
+  // apart: so far apart the microphone heard them. plays: whose sound is ours to line up.
+  let ear = { here: [], plays: [], ahead: 0, apart: 0 };
+  function listen() {
+    const { devices: all, delay, check } = state;
+    const here = all.filter(d => d.state !== 'away');
+    const original = all.some(d => d.original);
+    if (!original) silenced = false;
+    const apart = check?.step === 'done' ? Math.round(check.spreadMs) : 0;
+    ear = {
+      here, plays: here.filter(d => !d.original), ahead: original && !silenced ? Math.round(delay.ms) : 0,
+      apart: apart > TOGETHER ? apart : 0,
+    };
+  }
+  const isTuning = () => ['listening', 'playing'].includes(state.tuning?.step);
 
   const seen = {};
   const changed = (key, ...now) => {
@@ -131,11 +152,11 @@ export function mountHost(root, session, { goHome }) {
   const flowSub = h('small');
   const strip = h('canvas');
   const pen = strip.getContext('2d');
+  // The words about the source have the whole width of the strip, so they stay on one line whatever they say.
   const head = h('header', { class: 'hv-head' },
-    leave,
-    h('div', { class: 'hv-now' }, title, sub, transport),
+    leave, title,
     h('div', { class: 'hv-side' }, inputPick, buttons),
-    h('div', { class: 'hv-flow' }, h('p', { 'aria-live': 'polite' }, flow, flowSub), strip));
+    h('div', { class: 'hv-flow' }, h('p', { 'aria-live': 'polite' }, flow, flowSub), h('div', { class: 'hv-wave' }, sub, transport, strip)));
 
   // Position of a file between two states: the engine need not report every second for the clock to move.
   let place = { raw: null, base: 0, t: 0 };
@@ -157,8 +178,8 @@ export function mountHost(root, session, { goHome }) {
   }
 
   function aboutSource(s) {
-    if (s.kind === 'tab' && s.localMuted) return 'The tab itself is silent. You hear it from here, in sync.';
-    if (s.kind === 'tab') return 'This computer plays the original, a moment before the others. Turn its volume to zero.';
+    if (s.kind === 'tab' && s.localMuted) return 'The tab itself is silent. This computer plays it from here, together with the others.';
+    if (s.kind === 'tab') return silenced ? 'Only the others play. This computer stays at zero.' : 'This computer plays the original at once, the others play it later.';
     if (s.kind === 'mic') return 'Straight from the input. If it howls, move the microphone away from the devices.';
     if (s.kind === 'test') return 'One knock from everybody at once. If it stutters, somebody is off.';
     return 'Your own file.';
@@ -166,12 +187,11 @@ export function mountHost(root, session, { goHome }) {
 
   function drawHead() {
     const s = state.source;
-    if (changed('head', s?.title, s?.kind, s?.localMuted, state.phase, s?.controls?.title)) {
+    if (changed('head', s?.title, s?.kind, s?.localMuted, state.phase, s?.controls?.title, silenced)) {
       put(title, s ? s.controls?.title || s.title : 'What should everyone hear?');
       head.classList.toggle('ask', !s);
       const quiet = state.phase === 'paused' && !s?.controls;
       put(sub, !s ? '' : !quiet ? aboutSource(s)
-        : s.surface === 'monitor' ? 'Press play. If it plays in a Chrome tab, press Change and pick that tab: Chrome leaves its own tabs out here.'
           : 'Press play over there.');
     }
     drawFlow();
@@ -190,7 +210,7 @@ export function mountHost(root, session, { goHome }) {
       seen.position = null;
     }
     drawPosition();
-    hide(watch, !s?.hasVideo);
+    hide(watch, !s?.hasVideo || ear.ahead); // the picture waits for the others, this computer's sound does not
     hide(change, !s);
     hide(stop, !s);
     put(change, choosing ? 'Keep this' : 'Change');
@@ -199,10 +219,10 @@ export function mountHost(root, session, { goHome }) {
 
   // Does it arrive here, does it go out, and does it come out over there? The last one is what the devices themselves say.
   function drawFlow() {
-    const { source, phase, devices: all, tuning: t } = state;
+    const { source, phase, devices: all } = state;
     const to = all.filter(d => !d.self && ['ok', 'late', 'syncing'].includes(d.state));
     const plays = to.filter(d => d.level > HEARD).length;
-    if (!changed('flow', !!source, phase, to.length, plays, !!t && t.step !== 'done' && t.step !== 'failed')) return;
+    if (!changed('flow', !!source, phase, to.length, plays, isTuning())) return;
     const [big, small] = seen.flow[4] ? ['Quiet for the tuning', 'The music goes on after it']
       : phase !== 'live' ? ['No sound comes in', 'So nothing goes out']
         : !to.length ? ['Sound comes in', 'Nobody is attached yet']
@@ -256,37 +276,37 @@ export function mountHost(root, session, { goHome }) {
     onchange() { if (files.files.length) playFiles([...files.files]); files.value = ''; },
   });
 
+  // [id, icon, name, words, what this computer does meanwhile, true = it must be silent]
   function choices() {
     const { can } = state;
     const list = [];
-    if (can.tab) {
-      list.push(['tab', 'tab', 'A browser tab', can.tabMute
-        ? 'Spotify Web, YouTube, anything. It goes silent and comes back in sync.'
-        : 'Spotify Web, YouTube, anything. Then turn this computer’s own sound off.']);
-      list.push(['computer', 'computer', 'The whole computer', 'For the Spotify app. Switch “share audio” on in Chrome’s window, and this computer’s own sound off.']);
-    }
-    list.push(['file', 'file', 'Your own files', can.tab ? 'Songs or a film. You can also drop them anywhere on this page.' : 'Songs or a film from this device.']);
-    if (can.mic) list.push(['mic', 'mic', 'Microphone or line-in', 'A record player, an instrument, a mixer. Keep a microphone away from the devices.']);
-    list.push(['test', 'test', 'A test beat', 'Hear at once whether everybody is together.']);
+    if (can.tab && can.tabMute) list.push(['tab', 'tab', 'A browser tab', 'Spotify on the web, YouTube, SoundCloud, anything. This computer and all the others play it together.', 'plays along']);
+    list.push(['file', 'file', 'Your own files', can.tab ? 'Songs or a film. You can also drop them anywhere on this page.' : 'Songs or a film from this device.', 'plays along']);
+    if (can.mic) list.push(['mic', 'mic', 'Microphone or line-in', 'A record player, an instrument, a mixer. Keep a microphone away from the devices.', 'plays along']);
+    list.push(['test', 'test', 'A test beat', 'Hear at once whether everybody is together.', 'plays along']);
     return list;
   }
 
   const picks = h('div', { class: 'hv-picks' });
-  const pickNote = h('p', { class: 'hv-small', hidden: true }, 'To play a browser tab or the whole computer, open this page in Chrome or Edge on a computer.');
+  const pickNote = h('p', { class: 'hv-small', hidden: true }, 'To play a browser tab, open this page in Chrome or Edge on a computer.');
   const instead = h('h2', {}, 'What should it be instead?');
-  const choice = h('section', { class: 'hv-choice', 'aria-label': 'What to play' }, instead, picks, pickNote, files);
+  // Said before the click, because afterwards it is an echo: which of these can this computer itself play along with?
+  const hereLabel = h('p', { class: 'hv-herelabel', 'aria-hidden': 'true' }, 'This computer');
+  const choice = h('section', { class: 'hv-choice', 'aria-label': 'What to play' }, instead, hereLabel, picks, pickNote, files);
   const firstPick = () => picks.querySelector('button');
 
   function drawChoice() {
     if (changed('can', state.can.tab, state.can.tabMute, state.can.mic)) {
-      picks.replaceChildren(...choices().map(([id, art, name, words]) => h('button', {
+      picks.replaceChildren(...choices().map(([id, art, name, words, here, silent]) => h('button', {
         type: 'button', 'data-pick': id, onclick: () => pick(id),
-      }, icon(art, 34), h('b', {}, name), h('span', {}, words))));
+      }, icon(art, 34), h('b', {}, name), h('span', {}, words),
+      state.can.tab && h('em', { class: silent ? 'silent' : '' }, icon(silent ? 'mute' : 'sound', 20), h('span', {}, h('i', {}, 'This computer '), here)))));
       pickNote.hidden = state.can.tab;
+      hereLabel.hidden = !state.can.tab;
       seen.pending = null;
     }
     if (changed('pending', pending)) {
-      for (const b of picks.children) {
+      for (const b of [...picks.children, pickTab]) {
         b.classList.toggle('busy', b.dataset.pick === pending);
         b.setAttribute('aria-busy', b.dataset.pick === pending);
       }
@@ -295,7 +315,6 @@ export function mountHost(root, session, { goHome }) {
 
   function pick(id) {
     if (id === 'file') files.click();
-    else if (id === 'computer') choose('tab', { surface: 'monitor' }, id);
     else if (id === 'tab') choose('tab', { surface: 'browser' }, id);
     else choose(id);
   }
@@ -322,16 +341,18 @@ export function mountHost(root, session, { goHome }) {
   const wrongDo = h('button', { class: 'btn', type: 'button' });
   const wrong = h('div', { class: 'hv-wrong', role: 'alert', hidden: true },
     h('div', {}, wrongTitle, wrongText),
-    wrongDo,
-    h('button', { class: 'btn quiet', type: 'button', onclick: () => session.dismissError() }, 'Close'));
+    h('div', { class: 'hv-does' }, wrongDo,
+      h('button', { class: 'btn quiet', type: 'button', onclick: () => session.dismissError() }, 'Close')));
 
   const pickFiles = () => { session.dismissError(); files.click(); };
   const again = label => [label, () => { session.dismissError(); retry?.(); }];
   const WRONG = {
     'capture-denied': () => ['Nothing was shared.',
-      'Pick a tab or the entire screen in Chrome’s window, then press Share. If the window never opened: on a Mac, allow Chrome under System Settings, Privacy & Security, Screen & System Audio Recording.', again('Try again')],
+      'Pick the tab with the music in Chrome’s window, then press Share.', again('Try again')],
     'no-audio': () => ['The picture came, the sound did not.',
-      'Switch on “Also share audio” at the bottom of Chrome’s window, then press Share. No such switch there? Take a tab or the entire screen instead.', again('Share again')],
+      'Switch on “Also share tab audio” at the bottom of Chrome’s window, then press Share.', again('Share again')],
+    'not-a-tab': () => ['That was a window, not a tab.',
+      'Only a browser tab can be held back, so that everybody hears it at the same moment. Open the music in a tab of this browser, Spotify too: open.spotify.com.', again('Pick a tab')],
     'mic-denied': () => ['The microphone is blocked.',
       'Click the small icon to the left of the address, allow the microphone, then try again.', again('Try again')],
     'mic-missing': () => ['No microphone was found.', 'Plug one in, or a cable into the line input, then try again.', again('Try again')],
@@ -457,9 +478,12 @@ export function mountHost(root, session, { goHome }) {
   });
 
   const tuneButton = h('button', { class: 'btn', type: 'button', onclick: tune }, icon('mic', 20), h('span', { class: 'say' }, 'Tune with the microphone'));
+  const checkButton = h('button', { class: 'btn', type: 'button', onclick: checkByEar, 'data-tip': 'The microphone listens to the music and says how far apart it arrives' },
+    h('span', { class: 'say' }, 'Check by ear'));
   const tuneWords = h('p', { class: 'hv-small', 'aria-live': 'polite' });
-  const tuneStop = h('button', { class: 'btn quiet', type: 'button', onclick: () => (state.tuning?.step === 'done' || state.tuning?.step === 'failed' ? session.dismissTuning() : session.cancelTuning()) });
-  const tuning = h('div', { class: 'hv-tune' }, tuneButton, tuneWords, tuneStop);
+  const marks = h('div', { class: 'hv-marks', 'aria-hidden': 'true', hidden: true });
+  const tuneStop = h('button', { class: 'btn quiet', type: 'button', onclick: () => (isTuning() ? session.cancelTuning() : session.dismissTuning()) });
+  const tuning = h('div', { class: 'hv-tune' }, h('div', { class: 'hv-does' }, tuneButton, checkButton, tuneStop), h('div', { class: 'hv-heard' }, marks, tuneWords));
   const room = h('section', { class: 'hv-room', 'aria-label': 'The room' }, layout.el, slot, tuning);
 
   const TUNE_FAILED = {
@@ -467,9 +491,14 @@ export function mountHost(root, session, { goHome }) {
     'mic-denied': 'The microphone is blocked. Click the small icon to the left of the address and allow it.',
     'mic-missing': 'No microphone was found on this device.',
   };
+  const CHECK_FAILED = { ...TUNE_FAILED, 'too-quiet': 'No music was heard. Turn it up, or lay this device closer.' };
 
   function tune() {
     session.tune().catch(() => speak(tuneButton, 'Did not start'));
+  }
+  function checkByEar() {
+    if (state.tuning) session.dismissTuning();
+    session.checkByEar().catch(() => speak(checkButton, 'Did not start'));
   }
 
   // What the microphone says about one device. It stands in that device's row until the tuning is closed.
@@ -486,44 +515,99 @@ export function mountHost(root, session, { goHome }) {
     return off ? `Was ${off} ms late` : 'Was on time';
   }
 
+  const ready = () => ear.plays.filter(d => d.state === 'ok' || d.state === 'late');
+  // Ask for the tuning only while it is what helps next, and never again for a device the microphone has listened to.
+  const wantsTuning = () => !state.tuning && state.can.mic && !ear.ahead && ready().length > 1
+    && (ear.apart > 0 || (state.check?.step !== 'done' && ready().some(d => !d.tuned && !asked.has(d.id))));
+
   function drawTuning() {
-    const t = state.tuning;
-    const ready = state.devices.filter(d => d.state === 'ok' || d.state === 'late').length;
-    if (!changed('tuning', t, t ? null : ready, t ? null : state.can.mic)) return;
-    const running = t?.step === 'listening' || t?.step === 'playing';
-    const over = t?.step === 'done' || t?.step === 'failed';
-    tuning.className = `hv-tune ${running ? 'running' : over ? 'over' : ''}`;
+    const t = state.tuning, c = t ? null : state.check;
+    if (t?.step === 'done') for (const id of Object.keys(t.results)) asked.add(id);
+    const count = ready().length, lead = wantsTuning();
+    const audible = ear.here.filter(d => (d.original ? ear.ahead : !d.muted) && ['ok', 'late', 'syncing'].includes(d.state)).length;
+    const allTuned = ready().every(d => d.tuned);
+    if (!changed('tuning', t, c, count, audible, allTuned, lead, state.can.mic, state.phase, ear.ahead > 0)) return;
+    const running = isTuning();
+    const over = !!t && !running;
+    const checking = c?.step === 'listening';
+    tuning.className = `hv-tune ${running || checking ? 'running' : over || c ? 'over' : ''}`;
     tuneButton.hidden = running;
-    tuneButton.disabled = !t && (ready < 2 || !state.can.mic);
-    put(tuneButton.lastChild, over ? 'Tune again' : 'Tune with the microphone');
+    tuneButton.disabled = checking || (!t && (count < 2 || !state.can.mic));
+    tuneButton.classList.toggle('primary', lead);
+    put(tuneButton.lastChild, over || (count > 1 && allTuned) ? 'Tune again' : 'Tune with the microphone');
+    checkButton.hidden = running || !session.checkByEar;
+    checkButton.disabled = checking || audible < 2 || state.phase !== 'live' || !state.can.mic;
+    put(checkButton.firstChild, checking ? 'Listening' : c ? 'Check again' : 'Check by ear');
     tuneStop.hidden = !t;
     put(tuneStop, over ? 'Close' : 'Cancel');
+    marks.hidden = c?.step !== 'done';
+    if (!marks.hidden) drawMarks(c);
+    put(tuneWords, t ? aboutTuning(t) : c ? aboutCheck(c)
+      : !state.can.mic ? 'This device has no microphone to listen with.'
+        : count < 2 ? `Once ${ear.plays.length < ear.here.length ? 'two others are' : 'a second device is'} here, the microphone can line them all up.`
+          : ear.ahead ? 'Before you tune: pause the music. This computer plays it straight and would drown the clicks.'
+            : allTuned ? 'Tuned in this room. Do it again when somebody moves far.'
+              : 'Lay this device where you sit. It hears how late each speaker is and lines them all up.');
+  }
 
-    const name = state.devices.find(d => d.id === t?.id)?.name;
-    const results = Object.values(t?.results || {});
+  function aboutTuning(t) {
+    const name = state.devices.find(d => d.id === t.id)?.name;
+    const results = Object.values(t.results || {});
     const missed = results.filter(r => !r.heard).length;
-    put(tuneWords, !t
-      ? !state.can.mic ? 'This device has no microphone to listen with.'
-        : ready < 2 ? 'Once a second device is here, the microphone can line them all up.'
-          : 'Lay this device where you sit. It lines all the others up by ear.'
-      : t.step === 'listening' ? 'Listening. Quiet, please.'
-        : t.step === 'playing' ? `${name || 'A device'} is clicking, ${t.done + 1} of ${t.total}`
-          : t.step === 'failed' ? TUNE_FAILED[t.message] || 'That did not work. Try it once more.'
-            : missed && missed === results.length ? 'None of them was heard. Turn them up, or lay this device closer.'
-              : missed ? `${missed === 1 ? 'One was' : `${missed} were`} not heard: turn it up or bring it closer. The others are lined up.`
-                : 'All lined up. Do it again when somebody moves far.');
+    return t.step === 'listening' ? 'Listening. Quiet, please.'
+      : t.step === 'playing' ? `${name || 'A device'} is clicking, ${t.done + 1} of ${t.total}`
+        : t.step === 'failed' ? TUNE_FAILED[t.message] || 'That did not work. Try it once more.'
+          : missed && missed === results.length ? 'None of them was heard. Turn them up, or lay this device closer.'
+            : missed ? `${missed === 1 ? 'One was' : `${missed} were`} not heard: turn it up or bring it closer. The others are lined up.`
+              : 'All lined up. Do it again when somebody moves far.';
+  }
+
+  function aboutCheck(c) {
+    if (c.step === 'listening') return 'Listening to the music. Let it play.';
+    if (c.step === 'failed') return CHECK_FAILED[c.message] || 'That did not work. Try it once more.';
+    if (c.parts.length < 2) return 'Heard as one sound. Nothing comes late.';
+    const by = Math.round(c.spreadMs);
+    if (by <= TOGETHER) return `Heard as one sound, ${by} ms apart.`;
+    if (by < ECHO) return `${by} ms apart: close, but not one sound.`;
+    return `${by} ms apart: that is the echo${ear.ahead ? '. It comes from this computer.' : ' you hear.'}`;
+  }
+
+  // Every copy the microphone heard, one stroke each, from the first to the last. One stroke = one sound.
+  function drawMarks({ parts, spreadMs }) {
+    const wide = 132, tall = 34, most = Math.max(80, spreadMs * 1.04);
+    const strokes = parts.map(p => {
+      const high = Math.max(5, p.level * (tall - 2));
+      return `<rect x="${(1 + p.ms / most * (wide - 5)).toFixed(1)}" y="${(tall - 1 - high).toFixed(1)}" width="3" height="${high.toFixed(1)}"/>`;
+    });
+    marks.innerHTML = `<svg width="${wide}" height="${tall}" viewBox="0 0 ${wide} ${tall}" preserveAspectRatio="none"><path d="M0 ${tall - .5}H${wide}"/>${strokes.join('')}</svg>`;
   }
 
   // ---------------------------------------------------------------- the devices
 
-  const count = h('h2', { class: 'hv-count', 'aria-live': 'polite' });
+  const count = h('h2', { class: 'hv-count' });
+  const countWords = h('span');
+  const countDo = h('button', { class: 'hv-link', type: 'button', onclick: tune }, 'Tune now');
+  const countSub = h('p', { class: 'hv-stage' }, countWords, ' ', countDo);
   const list = h('ul', { class: 'hv-list' });
+
+  // The whole computer is shared, so it plays the original while the others play the copy. Two ways out, right where the
+  // page says so.
+  const twice = h('p');
+  const pickTab = h('button', { class: 'btn primary', type: 'button', 'data-pick': 'tab', onclick: () => pick('tab') }, 'Pick that tab');
+  const wayTab = h('li', {}, h('div', {}, h('b', {}, 'Use a browser tab'),
+    h('p', {}, 'Play Spotify at ', h('a', { href: 'https://open.spotify.com', target: '_blank', rel: 'noopener' }, 'open.spotify.com'))), pickTab);
+  const waySilent = h('li', {}, h('div', {}, h('b', {}, 'Let only the others play'),
+    h('p', {}, 'Turn this computer’s volume to zero, not the one in Spotify')),
+  h('button', { class: 'btn', type: 'button', onclick: () => { silenced = true; render(); } }, 'It is at zero'));
+  const aheadBox = h('div', { class: 'hv-ahead', hidden: true }, twice, h('ul', {}, wayTab, waySilent));
+  const hushed = h('p', { class: 'hv-stage', hidden: true }, 'This computer’s volume is at zero. ',
+    h('button', { class: 'hv-link', type: 'button', onclick: () => { silenced = false; render(); } }, 'Not any more'));
   const alone = h('p', { class: 'hv-alone', hidden: true }, 'Nobody else yet. Every phone that attaches gets its own colour and lights up in it.');
   const devices = h('section', { class: 'hv-devices', 'aria-label': 'Devices' },
-    count,
+    h('div', { class: 'hv-verdict', 'aria-live': 'polite' }, count, countSub, hushed),
+    aheadBox,
     h('div', { class: 'hv-row hv-labels', 'aria-hidden': 'true' },
-      h('span', { class: 'c-name' }, 'Device'), h('span', { class: 'c-role' }, 'Plays'),
-      h('span', { class: 'c-vol' }, 'Volume'), h('span', { class: 'c-ms' }, 'Off by')),
+      h('span', { class: 'c-name' }, 'Device'), h('span', { class: 'c-role' }, 'Plays'), h('span', { class: 'c-vol' }, 'Volume')),
     list, alone);
 
   function select(id) {
@@ -533,12 +617,44 @@ export function mountHost(root, session, { goHome }) {
     render();
   }
 
-  const about = d => (d.original ? 'Plays the original' : d.muted && d.state === 'ok' ? 'Muted' : d.self ? 'This device' : STATES[d.state]);
+  // Getting in time → keeps time → in sync, tuned here. The last one only when nothing speaks against it.
+  function about(d) {
+    if (d.original) return silenced ? 'Volume at zero' : 'Plays the original';
+    if (d.state !== 'ok') return STATES[d.state];
+    if (d.muted) return 'Muted';
+    const doubt = ear.ahead || ear.apart || ear.plays.length < 2;
+    if (d.self) return doubt ? 'This device' : d.tuned ? 'This device, tuned here' : 'This device, not tuned yet';
+    return doubt ? 'Keeps time' : d.tuned ? 'In sync, tuned here' : 'Keeps time, not tuned yet';
+  }
+
+  // The large words over the list, and the line under them.
+  function headline() {
+    const { here, plays, ahead, apart } = ear;
+    if (ahead) return [`This computer ${here.length > 1 ? 'is' : 'will be'} ${ahead} ms ahead`, ''];
+    if (here.length === 1) return [silenced ? 'Nobody plays yet' : 'Only this device', ''];
+    const good = plays.filter(d => d.state === 'ok');
+    if (!good.length) return ['Getting in time', ''];
+    if (plays.length === 1) return [`Only ${plays[0].name} plays`, ''];
+    if (apart) return [`Heard ${apart} ms apart`, 'Measured by the microphone.'];
+    const untuned = good.filter(d => !d.tuned);
+    const does = !untuned.length ? 'in sync' : good.length === 1 ? 'keeps time' : 'keep time';
+    const who = silenced ? ' others' : '';
+    return [
+      good.length < plays.length ? `${good.length} of ${plays.length}${who} ${does}`
+        : good.length === 2 ? `Both${who} ${does}` : `All ${good.length}${who} ${does}`,
+      !untuned.length ? 'Tuned in this room.'
+        : untuned.length === good.length ? 'Not tuned yet: a speaker may still be late.'
+          : untuned.length === 1 ? `${untuned[0].name} is not tuned yet.` : `${untuned.length} of them are not tuned yet.`,
+    ];
+  }
+
+  // Only what really sounds moves: here what this page plays, over there what the device reports.
+  const sounds = d => state.phase === 'live' && (d.original ? !silenced : d.self ? !d.muted && !isTuning() : d.level > HEARD);
 
   function makeRow(id) {
     let d = null;             // as last drawn; what a click builds on is now()
     const now = () => state.devices.find(o => o.id === id);
-    let said = null;
+    let said = '';
     let details = null;
     const flash = () => {
       session.identify(id);
@@ -557,11 +673,11 @@ export function mountHost(root, session, { goHome }) {
       type: 'range', min: 0, max: 1, step: .01,
       oninput() { fill(volume); session.setDevice(id, now().muted ? { gain: +volume.value, muted: false } : { gain: +volume.value }); },
     });
-    const off = h('span', { class: 'c-ms num' });
+    const sound = h('div', { class: 'c-vol' }, mute, volume);
     const more = h('button', { class: 'hv-round hv-more', type: 'button', 'aria-expanded': 'false', onclick() { opened = opened === id ? null : id; render(); } }, icon('down', 22));
     const line = h('div', { class: 'hv-row' }, find,
       h('div', { class: 'c-name' }, name, h('span', { class: 'hv-state' }, ears, words)),
-      h('div', { class: 'c-role' }, role), h('div', { class: 'c-vol' }, mute, volume), off, more);
+      h('div', { class: 'c-role' }, role), sound, more);
     const el = h('li', { onclick(e) { if (!e.target.closest('button, input, select, .hv-details')) select(id); } }, line);
 
     function rename() {
@@ -587,10 +703,16 @@ export function mountHost(root, session, { goHome }) {
     }
 
     function makeDetails() {
-      const fact = (label, wide) => { const v = h('dd', { class: 'num' }); return [h('div', { class: wide }, h('dt', {}, label), v), v]; };
+      const fact = (label, wide, tip) => {
+        const v = h('dd', { class: 'num' });
+        return [h('div', { class: wide }, h('dt', {}, tip ? h('span', { 'data-tip': tip }, label) : label), v), v];
+      };
+      // The last two are the device's own word. Neither of them is what is heard, and they must not look like it.
       const facts = {
         path: fact('Connected', 'wide'), rtt: fact('Round trip'), jitter: fact('Jitter'),
-        need: fact('Needs'), buffer: fact('In store'), out: fact('Speaker lag'), lost: fact('Packets lost'),
+        need: fact('Needs'), buffer: fact('In store'), lost: fact('Packets lost', 'wide'),
+        off: fact('Player misses the clock by', 'wide', 'The player’s own count. How late the speaker is, only the microphone can tell.'),
+        out: fact('Speaker lag it reports', 'wide', 'What the device says about itself. Bluetooth often adds more than that.'),
       };
       const trim = h('input', {
         type: 'range', min: -400, max: 400, step: 1, 'aria-label': 'Shift by hand in milliseconds',
@@ -621,6 +743,7 @@ export function mountHost(root, session, { goHome }) {
           put(facts.out[1], ms(d.outLatencyMs));
           put(facts.need[1], ms(d.needMs));
           put(facts.lost[1], String(d.lost ?? 0));
+          put(facts.off[1], d.state === 'ok' || d.state === 'late' ? ms(d.errorMs) : '–');
           put(facts.path[1], d.self ? 'This device itself' : `${PATHS[d.path] || 'Finding out'}, ${d.codec === 'pcm' ? 'PCM' : 'Opus'}`);
           put(trimMs, signed(d.trim));
           put(trimWords, d.tuned ? 'set by the microphone' : d.trim < 0 ? 'plays earlier' : d.trim > 0 ? 'plays later' : '');
@@ -634,12 +757,15 @@ export function mountHost(root, session, { goHome }) {
       get device() { return d; },
       update(next, isOpen, result) {
         const fold = isOpen !== !!details;
+        // These hang on the others and on the tuning too, not only on this device.
         if (said !== result) {
           said = result;
           el.classList.toggle('told', !!result);
           el.classList.toggle('clicking', result === 'Clicking now');
-          put(words, result || about(next));
         }
+        put(words, result || about(next));
+        el.classList.toggle('sounds', sounds(next));
+        el.classList.toggle('muted', next.original ? silenced : next.muted);
         if (next === d && !fold) return;
         const was = d;
         d = next;
@@ -654,21 +780,16 @@ export function mountHost(root, session, { goHome }) {
           more.setAttribute('aria-label', `Details of ${d.name}`);
         }
         if (was?.state !== d.state) el.dataset.state = d.state;
-        if (about(d) !== (was && about(was))) put(words, result || about(d));
-        // Only what really sounds moves: here what this page plays, over there what the device reports.
-        el.classList.toggle('sounds', d.self ? !d.muted || d.original : d.level > HEARD);
         if (was?.muted !== d.muted || was?.original !== d.original) {
-          el.classList.toggle('muted', d.muted && !d.original);
           el.classList.toggle('original', !!d.original);
-          if (d.original) mute.dataset.tip = 'Off, because this computer already plays the original'; else delete mute.dataset.tip;
+          mute.disabled = volume.disabled = !!d.original; // our copy on top of the original would be an echo in one speaker
+          if (d.original) sound.dataset.tip = 'This computer plays the original. Its own volume keys are what counts.'; else delete sound.dataset.tip;
           mute.replaceChildren(icon(d.muted ? 'mute' : 'sound', 20));
           mute.setAttribute('aria-pressed', d.muted);
         }
         if (was?.muted !== d.muted || was?.name !== d.name) mute.setAttribute('aria-label', `Mute ${d.name}`);
         if (was?.gain !== d.gain) setRange(volume, d.gain);
         if (was?.role !== d.role) role.value = d.role;
-        const live = d.state === 'ok' || d.state === 'late';
-        put(off, live ? ms(d.errorMs) : '–');
         if (fold) {
           more.setAttribute('aria-expanded', isOpen);
           el.classList.toggle('open', isOpen);
@@ -682,7 +803,7 @@ export function mountHost(root, session, { goHome }) {
 
   function drawDevices() {
     const { devices: all } = state;
-    if (changed('devices', all, opened, selected, state.tuning)) {
+    if (changed('devices', all, opened, selected, state.tuning, state.phase, ear.ahead, ear.apart, silenced)) {
       const ids = new Set(all.map(d => d.id));
       for (const [id, row] of rows) if (!ids.has(id)) { row.el.remove(); rows.delete(id); }
       if (opened && !ids.has(opened)) opened = null;
@@ -694,11 +815,22 @@ export function mountHost(root, session, { goHome }) {
         if (list.children[i] !== row.el) list.insertBefore(row.el, list.children[i] || null);
       });
       hide(alone, all.length > 1);
-      const here = all.filter(d => d.state !== 'away');
-      const good = here.filter(d => d.state === 'ok').length;
-      put(count, all.length === 1 ? 'Only this device' : good === here.length ? `All ${good} in sync` : `${good} of ${here.length} in sync`);
+      const [big, small] = headline();
+      put(count, big);
+      put(countWords, small);
     }
-    if (map && changed('map', all, state.layout, selected)) map.update(all, { layout: state.layout, selected });
+    const alarm = ear.ahead > 0 && !view.classList.contains('picking');
+    if (changed('ahead', alarm, silenced, ear.here.length > 1, state.source?.surface, state.can.tabMute)) {
+      const canPick = state.can.tabMute && state.source?.surface !== 'browser';
+      hide(aheadBox, !alarm);
+      hide(hushed, !silenced);
+      hide(wayTab, !canPick);
+
+      put(twice, `${canPick ? 'No page can hold an app back' : 'This browser cannot hold the tab back (Chrome and Edge can)'}, so you ${ear.here.length > 1 ? '' : 'would '}hear it twice.`);
+    }
+    hide(countDo, !wantsTuning());
+    hide(countSub, !countWords.textContent);
+    if (map && changed('map', all, state.layout, selected, ear.ahead)) map.update(all, { layout: state.layout, selected, ahead: ear.ahead });
   }
 
   // ---------------------------------------------------------------- the picture
@@ -726,6 +858,7 @@ export function mountHost(root, session, { goHome }) {
   const tips = mountTooltips(view);
 
   function render() {
+    listen();
     const picking = !state.source || choosing;
     view.classList.toggle('picking', picking);
     view.classList.toggle('surround', state.layout === 'surround');
@@ -775,8 +908,7 @@ export function mountHost(root, session, { goHome }) {
     if (calm.matches) return;
     heardLow[beat = (beat + 1) % heardLow.length] = low;
     for (const row of rows.values()) {
-      const { state: is } = row.device;
-      const muted = row.device.muted && !row.device.original;
+      const { state: is, muted } = row.device; // the original is muted too: it must not breathe with the others
       const lag = LAG[is];
       const glow = lag === undefined || muted ? 1 : .45 + .55 * heardLow[(beat - lag + heardLow.length) % heardLow.length];
       if (row.glow !== glow) row.light.style.opacity = (row.glow = glow).toFixed(2);

@@ -6,7 +6,7 @@
 // (player-worklet.js). Everything runs off the worklet's own messages and incoming packets, never off timers: this page
 // may well be hidden.
 import { RATE, FRAME } from '../config.js';
-import { now } from '../time.js';
+import { now, origin } from '../time.js';
 import { decodePacket, CODEC_OPUS, FLAG_START } from '../net/packet.js';
 
 const SLOT_MS = FRAME / RATE * 1000;
@@ -31,6 +31,8 @@ export class Player {
   #line = null;
   #heardAt = 0;              // when the worklet last spoke
   #asleep = true;
+  #told = null;              // the worklet's last full report
+  #codec = null;
 
   #waiting = new Map();      // Opus packets not decoded yet, by seq
   #next = 0;                 // the one the decoder needs now
@@ -50,7 +52,9 @@ export class Player {
     const ctx = this.#ctx;
     const [p] = await Promise.all([probe(), ctx.audioWorklet.addModule(new URL('./player-worklet.js', import.meta.url))]);
     this.#prime = p.shift;
-    const node = this.#node = new AudioWorkletNode(ctx, 'unison-player', { numberOfInputs: 0, outputChannelCount: [2] });
+    const node = this.#node = new AudioWorkletNode(ctx, 'unison-player', {
+      numberOfInputs: 0, outputChannelCount: [2], processorOptions: kernel(Math.min(1, ctx.sampleRate / RATE)),
+    });
     node.port.onmessage = e => this.#tick(e.data);
     this.#volume();
     if (this.#mix) { node.connect(this.#mix.input); this.#mix.output.connect(ctx.destination); }
@@ -133,6 +137,7 @@ export class Player {
     this.#seen[seq % 2048] = seq;
     if (seq < this.#high && this.#lost > 0) this.#lost--;
     const slot = this.#place(pts);
+    this.#codec = codec;
     if (codec === CODEC_OPUS) {
       if (seq >= this.#next) this.#waiting.set(seq, { slot, data, frames, since: now() });
       else this.#write(slot, null, 0); // too late, but it says something about the delay we need
@@ -208,6 +213,8 @@ export class Player {
 
   #tick(m) {
     this.#heardAt = now();
+    if (m.full) this.#told = m;
+    this.#output.pace(m);
     if (this.#ctx.state === 'running') this.#output.sample();
     this.#drain();
     this.#aim(false);
@@ -216,6 +223,31 @@ export class Player {
       state: m.state, errorMs: m.errorMs, bufferMs: this.#buffered(), lost: this.#lost, late: m.late,
       outLatencyMs: this.#output.lead, needMs: m.needMs ? m.needMs + SAFETY_MS : 0, ratePpm: m.ratePpm,
     });
+  }
+
+  // What this device says about its own speaker and what we make of it, as one small flat object. It costs next to nothing:
+  // nothing is measured for it. Times in ms, null = the browser does not say.
+  diagnose() {
+    const ctx = this.#ctx, o = this.#output, s = o.stamp, m = this.#told;
+    const all = {
+      rate: ctx.sampleRate, state: ctx.state, session: navigator.audioSession?.type,
+      baseLatency: ctx.baseLatency * 1000, outputLatency: ctx.outputLatency * 1000,
+      stampContext: s?.contextTime * 1000, stampAt: s?.performanceTime,
+      stampBehind: (s?.currentTime - s?.contextTime) * 1000, // currentTime minus contextTime
+      stampAge: s?.now - s?.performanceTime,
+      stampSpread: o.spread, stampPpm: o.driftPpm,           // around the line through the last 8 to 60 s, and its slope
+      rule: o.rule, correction: o.extra, lead: o.lead, ready: o.ready,
+      block: o.seen, backlog: o.backlog, stalls: o.stalls,   // frames per callback; frames; how often the backlog's cause was seen
+      playing: m?.state, delay: this.#delay, trim: this.#trim,
+      errorMs: m?.errorMs, needMs: m?.needMs ? m.needMs + SAFETY_MS : 0, bufferMs: this.#buffered(), ratePpm: m?.ratePpm,
+      decoder: this.#codec === CODEC_OPUS ? 'opus' : this.#codec === null ? null : 'pcm', decoderShift: this.#prime,
+      late: m?.late, lost: this.#lost, missed: m?.missed / 128, // packets, packets, blocks of 128 frames
+    };
+    for (const k in all) {
+      const v = all[k] ?? null;
+      all[k] = typeof v !== 'number' ? v : Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
+    }
+    return all;
   }
 
   #aimAt() {
@@ -251,83 +283,163 @@ export class Player {
 //   Chrome    the frame that is at the speaker right now, output latency included. Precise at the sound card's own rate,
 //             a saw-tooth of one buffer (about 5 ms) when the browser has to resample for the card.
 //   Firefox   currentTime - outputLatency at now - outputLatency: the latency cancels out and has to be added.
-//             currentTime itself is the end of the block just rendered, and we look right after it was: one block more.
-//   Safari    the frame number of the latest callback at the moment it was rendered. Neither the output latency nor the
-//             two callbacks its buffers hold are in it, nor the one until the hardware takes over. Before 17.5
-//             contextTime was wrong altogether (then currentTime has to do), before 18.4 there is no outputLatency.
-// The parts for Firefox and Safari come from reading, not from measuring.
+//             currentTime itself is the end of the callback just rendered, and we look right after it was: one more.
+//   Safari    see below: performanceTime is good, contextTime is not.
+// Firefox comes from reading only, not from measuring.
 // So: a straight line through many samples (the noise has no say), plus what the browser left out. What nobody can know
 // from here (most Bluetooth speakers) stays as a constant, and that is what trim is for.
+//
+// Safari (WebKit from 16.4 to 27, iPhone and Mac alike: RemoteAudioDestinationProxy.cpp, RemoteAudioDestinationManager.cpp,
+// AudioDestinationResampler.cpp). The sound card asks another process, that one wakes ours. performanceTime is the moment
+// we were woken, cut to whole ms. contextTime counts what the card has asked for ever, but is never more than
+// currentTime. The card's count runs ahead at every start and every stall, so contextTime is the first frame of this
+// callback at one time and the end of it at another. The end is what currentTime always tells, so we go by that.
+// From being woken until that end leaves the speaker:
+//   1 callback    what was just rendered waits here and is handed over at the next one,
+//   1 callback    the end of a callback is one callback later than its beginning,
+//   the backlog   lies in the other process. At least one callback. When our audio thread is late, the card plays silence
+//                 instead and what it missed is played after all, later: the backlog grows to the longest lateness there
+//                 ever was, and it stays. Nothing reports it. But such a stall moves currentTime against the time for
+//                 good, and that we do see: a step of k callbacks means a backlog of k + 1. iPhones always begin with 256
+//                 frames (AudioOutputUnitAdaptorIOS.cpp), also when they ask for 128 later,
+//   1 callback    the sound card's own double buffer. Not in outputLatency, which is the way behind it,
+//   outputLatency AVAudioSession's, since 18.4. Read when the session became active and never again: a Bluetooth speaker
+//                 that joins later is not in it. A private window always gets 512 frames, a made-up number.
+const TYPICAL_MS = 10;       // the output latency of a device that does not tell
+const LONGEST_STALL = 100;   // ms. A step beyond this is a clock that stood still
 export class OutputClock {
   ready = false;
   lead = 0;                  // ms from rendering a frame until it is heard
+  rule = '';                 // 'chrome' | 'firefox' | 'safari' | 'other' (a time stamp nobody knows) | 'none' (no time stamp)
+  extra = 0;                 // ms, what the browser left out
+  seen = 0;                  // frames per callback as last counted
+  backlog = 0;               // Safari: frames that lie in the other process
+  stalls = 0;
+  stamp = null;              // the last { contextTime, performanceTime }, and { currentTime, now } when it was read
 
   #ctx;
   #xs = []; #ys = [];        // context s, and local ms minus context ms
   #suspects = 0;
   #fit = null;               // { x, y, slope, spread }
-  #extra = 0;
   #leads = [];
   #first = null;
-  #plain = false;            // contextTime is useless here, go by currentTime
+  #nonsense = false;         // contextTime is useless here
+  #whole = -1;               // share of time stamps in whole ms, lately
   #last = 0;
-  #cur = 0;
-  #block = 0;                // frames rendered per callback: what all steps of currentTime have in common
+  #size = 0;                 // frames per callback, 0 = not sure yet
+  #maybe = 0;                // what the last count said
+  #looks = 0; #calls = 0; #called = 0;
+  #callAt = 0;
+  #stalled = 0;              // frames of a stall that pace() has not confirmed yet
+  #paused = false;
 
-  constructor(ctx) { this.#ctx = ctx; }
+  constructor(ctx) {
+    this.#ctx = ctx;
+    ctx.addEventListener?.('statechange', () => { this.#paused = true; });
+  }
+
+  get spread() { return this.#fit?.spread ?? 0; }
+  get driftPpm() { return (this.#fit?.slope ?? 0) * 1000; }
 
   localAt(contextTime) {
     const f = this.#fit;
-    return contextTime * 1000 + f.y + f.slope * (contextTime - f.x) + this.#extra;
+    return contextTime * 1000 + f.y + f.slope * (contextTime - f.x) + this.extra;
+  }
+
+  // From the audio thread, with every report: `called` frames in `calls` whole callbacks, the latest one began at `callAt`.
+  // Counted over and over, 0.15 s or 8 callbacks long. A size is believed when two counts in a row agree.
+  pace({ calls, called, callAt }) {
+    this.#callAt = callAt;
+    this.#calls += calls;
+    this.#called += called;
+    if (++this.#looks < 4 || this.#calls < 8) return;
+    this.seen = this.#called / this.#calls;
+    this.#looks = this.#calls = this.#called = 0;
+    const size = 128 * Math.max(1, Math.round(this.seen / 128));
+    const clear = Math.abs(this.seen - size) < 0.2 * size, again = clear && size === this.#maybe;
+    this.#maybe = clear ? size : 0;
+    if (!again) return;
+    if (size !== this.#size) {
+      if (this.rule === 'safari' && (this.#size || size > 128)) this.#reset(); // elsewhere the line does not depend on it
+      this.#size = size;
+      this.#stalled = 0; // a new size makes a step of its own, that was no stall
+    }
+    if (this.#stalled) this.stalls++;
+    this.backlog = Math.max(this.backlog, size + this.#stalled);
+    this.#stalled = 0;
   }
 
   sample() {
     const ctx = this.#ctx;
-    const ts = this.#plain ? null : ctx.getOutputTimestamp?.();
+    const ts = ctx.getOutputTimestamp?.();
     const t = performance.now(), cur = ctx.currentTime;
     if (!cur) return;
-    let x = cur, at = t;
-    if (!this.#plain) {
-      if (!ts) { this.#plain = true; return; }
-      if (!(ts.contextTime > 0) || !(ts.performanceTime > 0)) return;
-      // Does it run at all, and as fast as the context does?
-      const f = this.#first ??= { x: ts.contextTime, cur };
-      if (cur - f.cur > 0.15 && Math.abs((ts.contextTime - f.x) / (cur - f.cur) - 1) > 0.6) { this.#plain = true; this.#reset(); return; }
+    this.stamp = { contextTime: ts?.contextTime, performanceTime: ts?.performanceTime, currentTime: cur, now: t };
+    if (ts && (!(ts.contextTime > 0) || !(ts.performanceTime > 0))) return;
+    const said = ts ? ts.contextTime : cur;
+    if (ts && !this.#nonsense) {
+      // Does it run at all, and as fast as the context does? Before Safari 17.5 it did not.
+      const f = this.#first ??= { x: said, cur };
+      if (cur - f.cur > 0.15 && Math.abs((said - f.x) / (cur - f.cur) - 1) > 0.6) { this.#nonsense = true; this.#reset(); return; }
       if (cur - f.cur > 2) this.#first = null;
-      if (Math.abs(ts.performanceTime - t) > 2000 || Math.abs(cur - ts.contextTime) > 2) return;
-      x = ts.contextTime;
-      at = ts.performanceTime;
+      if (Math.abs(ts.performanceTime - t) > 2000 || Math.abs(cur - said) > 2) return;
     }
-    if (x === this.#last) return;
-    this.#last = x;
-    const step = Math.round((cur - this.#cur) * ctx.sampleRate);
-    if (this.#cur && step > 0 && step < ctx.sampleRate) this.#block = gcd(this.#block, step);
-    this.#cur = cur;
+    if (said === this.#last) return;
+    this.#last = said;
 
-    this.#add(x, at + performance.timeOrigin - x * 1000);
-    this.#leads.push(at + (cur - x) * 1000 - t);
-    if (this.#leads.length > 32) this.#leads.shift();
+    const rule = this.#judge(ts, cur, t);
+    if (rule !== this.rule && (rule === 'safari' || this.rule === 'safari')) this.#reset(); // it has its own x
+    this.rule = rule;
+    const x = rule === 'safari' ? this.#endOfCallback(cur) : rule === 'none' ? cur : said;
+    const at = rule === 'none' ? t : ts.performanceTime;
+    this.#add(x, at + origin - x * 1000);
     this.#missing();
-    this.ready ||= this.#xs.length >= 8; // and stays so: after a step the first new value is already better than the old line
-    const lead = this.localAt(cur) - performance.timeOrigin - t;
-    this.lead = this.lead ? this.lead + (lead - this.lead) * 0.1 : lead;
+    // Silence is better than sound at a guessed time. Once ready it stays so: after a step the first new value is already
+    // better than the old line.
+    this.ready ||= this.#xs.length >= 8 && (this.#size > 0 || rule === 'chrome');
+    const lead = this.localAt(cur) - origin - t;
+    this.lead = Math.abs(lead - this.lead) < 5 ? this.lead + (lead - this.lead) * 0.1 : lead;
   }
 
-  // What the browser's answer does not contain. It gives itself away: right after a block was rendered, the end of that
-  // block lies one block ahead of now, or one block and the output latency if that is in it.
-  #missing() {
-    const ctx = this.#ctx;
+  // Which browser answers like that? It gives itself away: right after a callback the end of what was rendered lies at most
+  // one callback ahead of now, or the output latency on top if that is in it. How long the callbacks are has no say here:
+  // for a context that is resampled Chrome's vary, and the answer must never flip.
+  // Safari's long callbacks can look like a latency. It cuts its time to whole ms, but where callbacks last whole ms
+  // Chrome's stamps are whole for seconds as well, so that alone proves nothing. Only WebKit has an audioSession.
+  #judge(ts, cur, t) {
+    if (!ts) return 'none';
+    const at = ts.performanceTime, told = this.#ctx.outputLatency, known = told >= 0 && told < 1;
+    const whole = Math.abs(at - Math.round(at)) < 1e-4 ? 1 : 0;
+    this.#whole = this.#whole < 0 ? whole * 0.85 : this.#whole + (whole - this.#whole) * 0.1;
+    const webkit = !!navigator.audioSession && this.#whole > 0.8;
+    if (this.#nonsense) return webkit ? 'safari' : 'none';
+    this.#leads.push(at + (cur - ts.contextTime) * 1000 - t);
+    if (this.#leads.length > 32) this.#leads.shift();
     const ahead = [...this.#leads].sort((a, b) => a - b)[this.#leads.length >> 1];
-    const told = ctx.outputLatency;
-    const known = told >= 0 && told < 1;
-    const frames = this.#block >= 128 && this.#block <= 4096 ? this.#block : 256;
-    const block = frames / ctx.sampleRate * 1000;
-    let extra = 0;
-    if (!known || ahead < block + Math.max(1.5, told * 500)) {
-      const firefox = known && told > 0 && Math.abs(ctx.currentTime - this.#last - told) < 0.0005;
-      extra = (known ? told * 1000 : 10) + (this.#plain ? 4 : firefox ? 1 : 3) * block;
+    if (known && !webkit && ahead >= 256000 / this.#ctx.sampleRate + Math.max(1.5, told * 500)) return 'chrome';
+    if (told > 0 && Math.abs(cur - ts.contextTime - told) < 0.0005 && t - at > told * 500) return 'firefox';
+    return webkit ? 'safari' : 'other';
+  }
+
+  #callbackMs() { return (this.#size || 256) / this.#ctx.sampleRate * 1000; }
+
+  // A look in the middle of a callback finds only a part of it rendered.
+  #endOfCallback(cur) {
+    if (this.#size <= 128) return cur;
+    const rate = this.#ctx.sampleRate, rest = (this.#callAt - Math.round(cur * rate)) % this.#size;
+    return cur + (rest < 0 ? rest + this.#size : rest) / rate;
+  }
+
+  #missing() {
+    const told = this.#ctx.outputLatency, latency = told >= 0 && told < 1 ? told * 1000 : TYPICAL_MS;
+    if (this.rule === 'safari') {
+      const size = this.#size || 256, first = navigator.maxTouchPoints > 1 ? 256 : size;
+      this.extra = (latency || TYPICAL_MS) + (3 * size + Math.max(first, this.backlog)) / this.#ctx.sampleRate * 1000;
+      return;
     }
-    this.#extra = Math.abs(extra - this.#extra) > 5 ? extra : this.#extra + (extra - this.#extra) * 0.05;
+    const callbacks = { chrome: 0, firefox: 1, other: 3, none: 4 }[this.rule];
+    const extra = callbacks ? latency + callbacks * this.#callbackMs() : 0;
+    this.extra = Math.abs(extra - this.extra) > 5 ? extra : this.extra + (extra - this.extra) * 0.05;
   }
 
   #add(x, y) {
@@ -338,13 +450,22 @@ export class OutputClock {
       if (Math.abs(off) > Math.max(0.4, 4 * f.spread)) {
         // One odd value is noise. Eight in a row on the same side: another speaker, or the browser dropped a buffer.
         this.#suspects = Math.sign(this.#suspects) === Math.sign(off) ? this.#suspects + Math.sign(off) : Math.sign(off);
-        if (Math.abs(this.#suspects) >= 8) { this.#reset(); this.#push(x, y); }
+        if (Math.abs(this.#suspects) >= 8) {
+          if (off > 0 && off < LONGEST_STALL && !this.#paused) this.#stalled = Math.max(this.#stalled, this.#callbacksIn(off));
+          this.#paused = false;
+          this.#reset();
+          this.#push(x, y);
+        }
         return;
       }
       this.#suspects = 0;
+      this.#paused = false;
     }
     this.#push(x, y);
   }
+
+  // ms in frames, whole callbacks of them
+  #callbacksIn(ms) { const size = this.#size || 256; return size * Math.round(ms * this.#ctx.sampleRate / 1000 / size); }
 
   #reset() { this.#xs = []; this.#ys = []; this.#suspects = 0; this.#leads = []; }
 
@@ -377,7 +498,30 @@ export class OutputClock {
   }
 }
 
-function gcd(a, b) { while (a) [a, b] = [b % a, a]; return b; }
+// ---- resampler ---------------------------------------------------------------------------------------------------
+
+const PHASES = 256; // as in the worklet
+// Windowed sinc, one row per fraction of a sample. Below 48 kHz the cut-off moves down with the context's rate. Made here
+// and not in the worklet: it takes several ms, and a stall of the audio thread makes Safari late for good.
+function kernel(ratio) {
+  const taps = 4 * Math.ceil(8 / ratio);
+  const cut = 0.94 * ratio;
+  const beta = 7.5;
+  const bessel = x => { let s = 1, t = 1; for (let k = 1; k < 30; k++) { t *= (x / (2 * k)) ** 2; s += t; } return s; };
+  const table = new Float32Array((PHASES + 1) * taps);
+  for (let p = 0; p <= PHASES; p++) {
+    let sum = 0;
+    for (let t = 0; t < taps; t++) {
+      const x = t - (taps / 2 - 1) - p / PHASES;
+      const w = Math.abs(x) >= taps / 2 ? 0 : bessel(beta * Math.sqrt(1 - (2 * x / taps) ** 2));
+      const v = w * (x ? Math.sin(Math.PI * cut * x) / (Math.PI * x) : cut);
+      table[p * taps + t] = v;
+      sum += v;
+    }
+    for (let t = 0; t < taps; t++) table[p * taps + t] /= sum;
+  }
+  return { taps, table };
+}
 
 // ---- decoder -----------------------------------------------------------------------------------------------------
 

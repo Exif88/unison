@@ -38,7 +38,7 @@ export function createHostSession() {
   const self = {
     id: selfId, self: true, name: remember.get('name') || suggestName(), kind: deviceKind(), state: 'ok',
     color: COLORS[0].hex, colorId: COLORS[0].id, role: place.role || roleForPosition(place), x: place.x, y: place.y, gain: 1, muted: false,
-    trim: remember.get('trim') || 0, tuned: false, original: false, level: 0, errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
+    trim: remember.get('trim') || 0, tuned: remember.get('tunedIn') === room, original: false, level: 0, errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
     codec: 'pcm', path: 'direct',
   };
   const media = navigator.mediaDevices;
@@ -162,7 +162,7 @@ export function createHostSession() {
     const me = device(selfId);
     if (is === me.original) return;
     if (is) mutedBefore = me.muted;
-    setDevice(selfId, { muted: is || mutedBefore, original: is });
+    setDevice(selfId, { original: is, muted: is || mutedBefore });
   }
   const describe = s => ({
     kind: s.kind, title: s.title, surface: s.surface || null, localMuted: !!s.localMuted,
@@ -229,7 +229,7 @@ export function createHostSession() {
     link.send({
       t: 'set', v: VERSION, name: d.name, color: d.color, colorId: d.colorId, hostName: device(selfId).name, codec: d.codec,
       delay: keeper.ms, layout: store.state.layout, role: d.role, gain: d.gain, muted: d.muted, trim: d.trim,
-      live: store.state.phase === 'live',
+      hostOriginal: device(selfId).original, live: store.state.phase === 'live',
     });
     applyMixes(true);
     count();
@@ -249,7 +249,7 @@ export function createHostSession() {
       const p = {};
       if (typeof m.gain === 'number') p.gain = m.gain;
       if (typeof m.muted === 'boolean') p.muted = m.muted;
-      if (typeof m.trim === 'number') p.trim = m.trim;
+      if (typeof m.trim === 'number') { p.trim = m.trim; p.tuned = false; }
       if (typeof m.name === 'string' && m.name.trim()) { p.name = m.name.trim().slice(0, 40); saveSeat(link.id, { name: p.name }); }
       patch(link.id, p);
       applyMixes();
@@ -287,6 +287,10 @@ export function createHostSession() {
     const d = device(id);
     if (!d) return;
     const next = { ...p };
+    // Tuned means measured: whoever shifts it by hand afterwards knows better, but nobody has heard it.
+    if ('trim' in next && !next.tuned) next.tuned = false;
+    // Our copy beside the original on the same speakers is an echo, never what somebody wants.
+    if ((next.original ?? d.original) && next.muted === false) delete next.muted;
     // The bass stays the bass wherever it stands.
     if (('x' in p || 'y' in p) && !p.role && d.role !== 'sub') next.role = roleForPosition({ x: p.x ?? d.x, y: p.y ?? d.y });
     patch(id, next);
@@ -295,7 +299,8 @@ export function createHostSession() {
     if ('name' in next) saveSeat(id, { name });
     if (d.self) {
       if ('name' in next) { remember.set('name', name); broadcast({ t: 'set', hostName: name }); }
-      if ('trim' in next) remember.set('trim', next.trim);
+      if ('trim' in next) { remember.set('trim', next.trim); remember.set('tunedIn', next.tuned ? room : null); }
+      if ('original' in next) broadcast({ t: 'set', hostOriginal: next.original });
       if (engine) {
         if ('gain' in next) engine.player.gain = next.gain;
         if ('muted' in next) engine.player.muted = next.muted;
@@ -391,7 +396,7 @@ export function createHostSession() {
       hub.close(); signal.close();
       room = newCode();
       remember.set('room', room, 'tab');
-      store.set({ room, link: linkFor(room), devices: store.state.devices.filter(d => d.self) });
+      store.set({ room, link: linkFor(room), devices: store.state.devices.filter(d => d.self).map(d => ({ ...d, tuned: false })) });
       openRoom();
       wantFormats();
     },

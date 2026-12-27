@@ -1,7 +1,7 @@
 // The picture of a captured tab, shown exactly as late as its sound.
 import { PictureKeeper, ArrivalClock } from './keeper.js';
 import { PictureShow } from './show.js';
-import { now } from '../time.js';
+import { now, origin } from '../time.js';
 
 // How much later than the picture the sound of the same moment is stamped. Both are stamped on arrival: the picture is
 // here before it is even on the other tab's screen, the sound takes the longer way through Chrome's audio service.
@@ -52,7 +52,7 @@ export function tabPicture({ track, onreport, onfail }) {
     let closed = false;
     const next = () => video.requestVideoFrameCallback((ts, { mediaTime, captureTime }) => {
       if (closed) return;
-      const t = captureTime ? performance.timeOrigin + captureTime + TAKEN_TO_HERE_MS : clock.at(mediaTime * 1000, now());
+      const t = captureTime ? origin + captureTime + TAKEN_TO_HERE_MS : clock.at(mediaTime * 1000, now());
       keeper.add(video, video.videoWidth, video.videoHeight, t);
       next();
     });

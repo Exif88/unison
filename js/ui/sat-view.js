@@ -197,7 +197,10 @@ export function mountSat(root, session, { goHome }) {
       : state.phase !== 'playing' ? 'One moment'
       : state.needMs > state.delay ? `Too slow for this room. Give it more delay on ${host()}.`
       : !state.inSync ? 'Getting in time'
-      : `In sync with ${state.others > 1 ? `${state.others} others` : host()}`);
+      // Keeping to the clock is all this device can know by itself. What is heard, only the microphone can say.
+      : state.hostOriginal ? `Keeps time. ${host()} plays ${Math.round(state.delay)} ms ahead, so keep it silent.`
+      : state.tuned ? 'In sync, tuned in this room'
+      : `Keeps time, not tuned yet. Tune it on ${host()}.`);
     announce(`${role ? `${role}. ` : ''}${status.textContent}`);
     drawSheet();
   }
@@ -388,16 +391,16 @@ export function mountSat(root, session, { goHome }) {
       mute.replaceChildren(icon(state.muted ? 'mute' : 'sound'));
     }
     const trim = Math.round(state.trim);
-    put(shift, trim ? `${Math.abs(trim)} ms ${trim < 0 ? 'earlier' : 'later'}` : 'on the beat');
+    put(shift, trim ? `${Math.abs(trim)} ms ${trim < 0 ? 'earlier' : 'later'}` : 'not shifted');
     zero.hidden = !trim;
     darkButton.setAttribute('aria-pressed', String(dark));
     if (facts.hidden) return;
     const ms = (v, digits = 0) => `${(+v || 0).toFixed(digits)} ms`;
     const rows = [
-      ['Off the beat by', ms(state.errorMs, 1)],
       [`To ${host()} and back`, ms(state.rtt, 1)],
       ['Sound in reserve', ms(state.bufferMs)],
-      ['Speaker takes', ms(state.outLatencyMs)],
+      ['Speaker says it takes', ms(state.outLatencyMs)], // these two are not what is heard, and must not sound like it
+      ['Player misses the clock by', ms(state.errorMs, 1)],
       ['Shortest delay', `${Math.round(state.needMs)} of ${ms(state.delay)}`],
       ['Lost pieces', `${state.lost}`],
       ['Connection', { direct: 'Same network', internet: 'Over the internet', relay: 'Through the relay' }[state.path] || 'Not known yet'],

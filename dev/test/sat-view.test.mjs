@@ -83,10 +83,22 @@ test('a short hiccup keeps the picture, a real loss is told', async () => {
   }
   await set({ phase: 'playing' });
   assert.equal(await page.$eval('.sat', e => e.dataset.note), 'full', 'back at once');
-  assert.equal(await text('.sat-state'), 'In sync with 4 others');
+  assert.equal(await text('.sat-state'), 'Keeps time, not tuned yet. Tune it on Notebook.');
   await set({ phase: 'blocked' });
   await sleep(2200);
   assert.equal(await text('.sat-words h1'), 'No way through');
+});
+
+test('says "in sync" only when a microphone has measured it and nobody plays ahead', async () => {
+  await open('playing');
+  const now = () => text('.sat-state');
+  assert.doesNotMatch(await now(), /in sync/i);
+  await set({ tuned: true });
+  assert.equal(await now(), 'In sync, tuned in this room');
+  await set({ hostOriginal: true, delay: 420 });
+  assert.equal(await now(), 'Keeps time. Notebook plays 420 ms ahead, so keep it silent.');
+  await set({ hostOriginal: false, inSync: false });
+  assert.equal(await now(), 'Getting in time');
 });
 
 test('identify lights up the whole screen, also a dimmed and dark one', async () => {

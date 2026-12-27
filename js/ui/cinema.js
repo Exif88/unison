@@ -186,7 +186,7 @@ export function createCinema({ host }) {
         return dot;
       }));
       put(count, !playing.length ? 'No speaker is on' : playing.length === 1 && playing[0].self ? 'Only this device is playing'
-        : good < playing.length ? `${good} of ${playing.length} speakers in sync` : `${good} ${good === 1 ? 'speaker' : 'speakers'} in sync`);
+        : good < playing.length ? `${good} of ${playing.length} speakers play along` : `${good} ${good === 1 ? 'speaker' : 'speakers'} ${good === 1 ? 'plays' : 'play'} along`);
     }
 
     let deviceKey = '';

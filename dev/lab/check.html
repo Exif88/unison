@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The check by ear in a real browser, with a synthetic room instead of a microphone</title>
+<script type="module">
+// Real context, real worklet, real worker, real time. "Speakers" play the built-in beat, each with its own delay, small
+// speaker and room, into a MediaStreamDestination; its stream is the microphone.
+import { now } from '../../js/time.js';
+import { createSource } from '../../js/audio/source.js';
+import { checkByEar, trimsFromCheck, whoIsWho } from '../../js/sync/check.js';
+import { SIM, LEAD, makeRoom, random } from '../test/tuning-room.mjs';
+
+const fails = [];
+const check = (ok, what) => { if (!ok) fails.push(what); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await ctx.resume();
+const rnd = random(5);
+const buffer = data => { const b = ctx.createBuffer(1, data.length, SIM); b.copyToChannel(Float32Array.from(data), 0); return b; };
+
+const source = await createSource('test', { ctx });
+const air = ctx.createMediaStreamDestination();
+const hiss = new AudioBufferSourceNode(ctx, { buffer: buffer(Float32Array.from({ length: 2 * SIM }, () => rnd.gauss() * 0.001)), loop: true });
+hiss.connect(air); hiss.start();
+
+// word = how long a mute message takes, in ms: like a phone on a mobile network, sometimes quick, sometimes not.
+function speaker(id, ms, { gain, low = 11000, word = () => 5 }) {
+  const delay = new DelayNode(ctx, { maxDelayTime: 2.5 });
+  const place = v => { delay.delayTime.value = (ms + v - LEAD / 48) / 1000; };
+  place(0);
+  const high = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 500 });
+  const roof = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: low });
+  const walls = new ConvolverNode(ctx, { disableNormalization: true, buffer: buffer(makeRoom(rnd, { rt60: 0.35, early: 3, tail: 0.15 })) });
+  const out = new GainNode(ctx, { gain });
+  source.node.connect(delay).connect(high).connect(roof).connect(walls).connect(out).connect(air);
+  return {
+    id, ms, muted: false, set trim(v) { place(v); }, off() { out.disconnect(); },
+    async mute(m) { await wait(word()); this.muted = m; out.gain.setTargetAtTime(m ? 0 : gain, ctx.currentTime, 0.012); },
+  };
+}
+const options = { ctx, reference: source.node, micStream: air.stream, now };
+
+// ---- 1: two speakers, everybody plays
+const slow = () => rnd.range(50, 500);
+const near = speaker('near', 80, { gain: 0.5 }), far = speaker('far', 430, { gain: 0.35, low: 8000, word: slow });
+await wait(1200);
+const steps = [];
+let t0 = now();
+const r = await checkByEar({ ...options, expect: 2, onprogress: p => steps.push(p) });
+const seconds = (now() - t0) / 1000;
+const sure = r.parts.filter(p => p.confidence === 1).map(p => p.ms);
+console.log('two speakers', JSON.stringify(r), 'took', seconds.toFixed(1), 's');
+check(r.clear && sure.length === 2 && Math.abs(sure[1] - sure[0] - 350) < 0.3, 'two speakers 350 ms apart: ' + JSON.stringify(r));
+check(steps[0]?.step === 'listening' && steps.at(-1)?.step === 'thinking', 'progress ' + JSON.stringify(steps.at(-1)));
+check(air.stream.getAudioTracks()[0].readyState === 'live', 'a stream that was handed in must stay open');
+
+// ---- 2: three devices close together and a computer that plays the original; then lined up from the music alone
+near.off(); far.off();
+const original = speaker('original', 25, { gain: 0.5 });
+const late = [300, 305.5, 338];
+const devices = late.map((ms, i) => speaker('d' + i, ms, { gain: [0.5, 0.3, 0.4][i], low: [12000, 8000, 10000][i], word: i ? slow : undefined }));
+await wait(1000);
+t0 = now();
+const who = await whoIsWho({ check: options, devices, delay: 300 });
+const whoSeconds = (now() - t0) / 1000;
+console.log('who is who', JSON.stringify(who), 'took', whoSeconds.toFixed(1), 's');
+const lag = who.parts[0].ms - late[0]; // what the browser puts between the room and the check
+const errors = who.parts.map((p, i) => +(p.ms - late[i] - lag).toFixed(3));
+check(who.clear && who.parts.every(p => p.heard && p.confidence === 1), 'who is who: ' + JSON.stringify(who));
+check(errors.every(e => Math.abs(e) < 0.5), 'who is who, errors ' + errors);
+check(who.others.length === 1 && Math.abs(who.others[0].ms - lag - 25) < 0.5, 'the original: ' + JSON.stringify(who.others));
+await wait(600);
+check(devices.every(d => !d.muted), 'somebody was left muted');
+
+const trims = trimsFromCheck(who.parts);
+devices.forEach(d => { d.trim = trims[d.id]; });
+await wait(1200);
+const after = await whoIsWho({ check: options, devices, delay: 300 });
+console.log('after the trims', JSON.stringify(trims), JSON.stringify(after));
+check(after.spreadMs < 0.6, 'after the trims still ' + after.spreadMs + ' ms apart');
+
+// ---- 3: cancelled in the middle, a device that cannot be reached, a silent microphone
+const abort = new AbortController();
+const run = whoIsWho({ check: { ...options, signal: abort.signal }, devices, delay: 0 }).then(() => 'resolved', e => e.name);
+await wait(2600);
+abort.abort();
+check(await run === 'AbortError', 'cancel: ' + await run);
+await wait(600);
+check(devices.every(d => !d.muted), 'somebody was left muted after a cancel');
+
+const gone = { id: 'gone', mute() { throw new Error('not connected'); } };
+const partly = await whoIsWho({ check: options, devices: [devices[0], gone], delay: 300 });
+check(partly.parts[0].heard && !partly.parts[1].heard && partly.parts[1].ms === null && !partly.clear, 'out of reach: ' + JSON.stringify(partly));
+
+const dead = await checkByEar({ ...options, micStream: ctx.createMediaStreamDestination().stream }).then(() => 'resolved', e => e.code);
+check(dead === 'mic-missing', 'silent microphone: ' + dead);
+
+window.done = { ok: !fails.length, fails, sure, seconds, errors, whoSeconds, after: after.spreadMs };
+</script>

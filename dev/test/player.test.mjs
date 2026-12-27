@@ -7,7 +7,13 @@ import { encodePacket, CODEC_PCM, FLAG_START } from '../../js/net/packet.js';
 
 const FRAME = 480;
 let time = 1000; // virtual ms, what performance.now() says
-performance.now = () => time;
+let whole = false;  // Safari cuts its time down to whole ms
+function asSafari(yes) {
+  whole = yes;
+  Object.defineProperty(navigator, 'audioSession', { value: yes ? { type: 'playback' } : undefined, configurable: true });
+}
+performance.now = () => whole ? Math.floor(time) : time;
+Date.now = () => Math.floor(performance.timeOrigin + time);
 
 // ---- the worklet's world ---------------------------------------------------------------------------------------------
 let Processor = null;
@@ -20,11 +26,11 @@ await import('../../js/audio/player-worklet.js');
 const { Player, OutputClock } = await import('../../js/audio/player.js');
 
 globalThis.AudioWorkletNode = class {
-  constructor(ctx) {
+  constructor(ctx, name, options) {
     const inside = { postMessage: m => ctx.toPage.push(structuredClone(m)) };
     nextPort = inside;
     globalThis.sampleRate = ctx.sampleRate;
-    ctx.processor = new Processor();
+    ctx.processor = new Processor(options);
     this.port = { postMessage: m => inside.onmessage({ data: structuredClone(m) }) };
     ctx.node = this;
   }
@@ -49,9 +55,7 @@ class Card {
   get currentTime() { return this.frame / this.sampleRate; }
   get outputLatency() { return this.browser === 'old safari' ? undefined : this.toldLatency / 1000; }
   get due() { return this.state === 'running' ? this.begin + this.frame / this.sampleRate * 1000 * this.k : Infinity; }
-  // Safari hands over three blocks later than it says, see player.js.
-  get hidden() { return this.browser.includes('safari') ? 3 * this.block / this.sampleRate * 1000 : 0; }
-  heardAt(frame) { return this.begin + frame / this.sampleRate * 1000 * this.k + this.latency + this.hidden; }
+  heardAt(frame) { return this.begin + frame / this.sampleRate * 1000 * this.k + this.latency; }
 
   getOutputTimestamp() {
     if (this.browser === 'firefox') return { contextTime: Math.max(0, this.currentTime - this.latency / 1000), performanceTime: time - this.latency };
@@ -62,8 +66,6 @@ class Card {
     const noise = (this.random() - 0.5) * 0.1;
     const s = this.frame / this.sampleRate;
     if (this.browser === 'chrome') this.stamp = { contextTime: Math.max(0, s - this.latency / 1000), performanceTime: time + noise };
-    if (this.browser === 'safari') this.stamp = { contextTime: s, performanceTime: Math.floor(time + 0.3 + noise) }; // whole ms
-    if (this.browser === 'old safari') this.stamp = { contextTime: s / this.sampleRate, performanceTime: Math.floor(time) };
     globalThis.sampleRate = this.sampleRate;
     for (let q = 0; q < this.block; q += 128) {
       globalThis.currentFrame = this.frame + q;
@@ -77,7 +79,76 @@ class Card {
   }
 }
 
+// WebKit's way from the audio thread to the speaker, step by step as in its source (see player.js): the sound card asks the
+// GPU process, that one takes from a ring and wakes the page's process, which first stores what it rendered last time and
+// then renders anew. Counted in quanta of 128 frames, -1 = silence nobody rendered.
+//   first: frames per callback at the beginning, late: callbacks before the page's process may render
+class WebKitCard extends Card {
+  constructor(o = {}) {
+    super({ latency: 12, block: 128, browser: 'safari', ...o });
+    Object.assign(this, { late: o.late ?? 0, small: this.block, block: o.first ?? this.block, asked: 0, wanted: 0, stored: 0, underruns: 0 });
+    Object.assign(this, { ring: [], fifo: [], when: [], busy: -Infinity, work: null, position: 0, woken: 0 });
+  }
+  get cardDue() { return this.begin + this.asked * 128 / this.sampleRate * 1000 * this.k; }
+  get due() { return this.state !== 'running' ? Infinity : this.work === null ? this.cardDue : Math.min(this.cardDue, Math.max(this.busy, time)); }
+  heardAt(frame) { return this.when[Math.floor(frame / 128)] + frame % 128 / this.sampleRate * 1000; }
+  stall(ms) { this.busy = time + ms; }
+
+  getOutputTimestamp() {
+    const contextTime = Math.min(this.position * 128 / this.sampleRate, this.currentTime);
+    return { contextTime: this.browser === 'old safari' ? contextTime / this.sampleRate : contextTime, performanceTime: Math.floor(this.woken) };
+  }
+
+  render() {
+    if (this.work !== null && this.busy <= this.cardDue) {
+      const n = this.work;
+      this.work = null;
+      this.quanta(n);
+      this.wake();
+      return;
+    }
+    const n = this.block / 128, ms = 128 / this.sampleRate * 1000;
+    if (this.ring.length >= n) this.ring.splice(0, n).forEach((q, i) => { if (q >= 0) this.when[q] = this.cardDue + (n + i) * ms + this.latency; });
+    else this.underruns++;
+    this.asked += n;
+    this.wanted += n;
+    if (this.work === null) this.wake();
+  }
+
+  wake() {
+    const n = this.wanted;
+    if (!n) return;
+    this.wanted = 0;
+    this.position = this.stored;
+    this.woken = time;
+    const got = this.fifo.splice(0, n);
+    this.ring.push(...got, ...Array(n - got.length).fill(-1));
+    this.stored += n;
+    if (this.late > 0) { this.late--; return; }
+    const need = Math.max(0, n > this.fifo.length ? n - this.fifo.length : 0);
+    if (time < this.busy) this.work = need; else this.quanta(need);
+  }
+
+  quanta(n) {
+    globalThis.sampleRate = this.sampleRate;
+    for (; n > 0; n--) {
+      globalThis.currentFrame = this.frame;
+      this.L.fill(0); this.R.fill(0);
+      this.processor.process([], [[this.L, this.R]]);
+      for (let i = 0; i < 128; i++) this.out.push(this.L[i]);
+      this.fifo.push(this.frame / 128);
+      this.frame += 128;
+      if (n > 1 && this.random() < 0.5) this.deliver(); // the page is quick and looks into the middle of a callback
+    }
+    time += 0.05;
+    this.deliver();
+  }
+  deliver() { for (const m of this.toPage.splice(0)) this.node.port.onmessage({ data: m }); }
+}
+
 const honest = { ready: true, toHost: l => l, toLocal: h => h };
+// What the Clock makes of time stamps cut to whole ms: the middle between "never cut" and "always cut by one".
+const honestWhole = { ready: true, toHost: l => l + 0.5, toLocal: h => h - 0.5 };
 const origin = performance.timeOrigin;
 
 // 125 ms apart, in the middle of a packet
@@ -85,14 +156,16 @@ const pulse = i => { const t = i % 6000 - 2000; return Math.abs(t) > 200 ? 0 : 0
 const tone = i => 0.35 * Math.sin(i * 0.0288) + 0.25 * Math.sin(i * 0.0434 + 1);
 
 // Plays `seconds` of `signal`. transit(seq, sentAt) → ms on the way, null = lost, or an array for several copies.
-async function play({ card, clock = honest, signal = pulse, seconds, delay = 200, transit = () => 5, at = {}, flags = {} }) {
+async function play({ card, clock, signal = pulse, seconds, delay = 200, transit = () => 5, at = {}, flags = {}, settle = 400 }) {
+  asSafari(card.browser.includes('safari'));
+  clock ??= whole ? honestWhole : honest;
   const player = new Player({ ctx: card, clock });
   await player.init();
   player.delay = delay;
   const stats = [], levels = [];
   player.onstats = s => stats.push({ at: time, ...s });
   player.onlevel = l => levels.push({ at: time, ...l });
-  const pre = time + 400, air = [];
+  const pre = time + settle, air = [];
   for (; card.due < pre;) { time = card.due; card.render(); }
   const t0 = time;
   for (let seq = 0; seq < seconds * 100; seq++) {
@@ -138,13 +211,55 @@ const NATURAL = 0.00078; // the sharpest bend the tone itself has
 test('every browser: the first sound is in its place, and so is every one after it', async () => {
   for (const [o, limit] of [
     [{ browser: 'chrome' }, 0.1], [{ browser: 'chrome', rate: 44100, block: 384, ppm: -80 }, 0.1],
-    [{ browser: 'firefox', latency: 22 }, 0.5], [{ browser: 'safari', latency: 9 }, 1], [{ browser: 'safari', latency: 170, block: 512 }, 1],
-    [{ browser: 'old safari', latency: 10 }, 0.5],
+    [{ browser: 'firefox', latency: 22 }, 0.5],
+    // Safari: its clock's whole ms are the limit. Started at once or with a gap, a Mac, a Bluetooth speaker, before 17.5.
+    [{ browser: 'safari' }, 0.6], [{ browser: 'safari', late: 3 }, 0.6], [{ browser: 'safari', block: 256, late: 1 }, 0.6],
+    [{ browser: 'safari', latency: 170, block: 512, rate: 44100 }, 0.6], [{ browser: 'old safari', latency: 10, late: 2 }, 0.6],
   ]) {
-    const found = pulsesOf(await play({ card: new Card(o), seconds: 8, delay: 400 }), 400);
+    const card = o.browser.includes('safari') ? new WebKitCard(o) : new Card(o);
+    const found = pulsesOf(await play({ card, seconds: 8, delay: 400 }), 400);
     assert.equal(found.length, 64, JSON.stringify(o));
     assert.ok(worst(found) < limit, `${JSON.stringify(o)}: ${worst(found)}`);
   }
+});
+
+test('iPhone: begins with 256 frames and goes on with 128, and a stalled audio thread makes it late for good', async () => {
+  Object.defineProperty(navigator, 'maxTouchPoints', { value: 5, configurable: true });
+  try {
+    const card = new WebKitCard({ first: 256, late: 4 });
+    const at = {
+      1000: ({ card }) => { card.block = card.small; },
+      4000: ({ card }) => card.stall(6), 7000: ({ card }) => card.stall(12), 10000: ({ card }) => card.stall(25),
+      13000: ({ card }) => card.stall(12), // not longer than the one before: nothing gets later in the other process
+    };
+    const r = await play({ card, seconds: 17, delay: 400, at });
+    assert.ok(card.underruns > 5, `the stalls were none: ${card.underruns}`);
+    const found = pulsesOf(r, 400), calm = found.filter(p => {
+      const ms = p.k * 125;
+      return ms < 400 || [1000, 4000, 7000, 10000, 13000].every(s => ms < s - 500 || ms > s + 1000) && ms > 1500;
+    });
+    assert.ok(calm.length > 60, String(calm.length));
+    assert.ok(worst(calm) < 0.8, calm.filter(p => Math.abs(p.off) >= 0.8).map(p => `${p.k * 125}: ${p.off.toFixed(2)}`).join(', '));
+    const d = r.player.diagnose();
+    assert.equal(d.rule, 'safari');
+    assert.equal(d.backlog, card.ring.length * 128);
+  } finally { delete navigator.maxTouchPoints; }
+});
+
+test('diagnose: flat, small, and true', async () => {
+  const seen = [];
+  const r = await play({
+    card: new WebKitCard({ block: 256, latency: 14 }), seconds: 4, delay: 300, transit: seq => seq === 100 ? null : 5,
+    at: { 500: ({ player }) => { player.trim = 2; }, 3500: ({ player }) => seen.push(player.diagnose()) },
+  });
+  const [d] = seen;
+  assert.ok(JSON.stringify(d).length < 900, String(JSON.stringify(d).length));
+  assert.ok(Object.values(d).every(v => v === null || ['number', 'string', 'boolean'].includes(typeof v)), JSON.stringify(d));
+  assert.deepEqual([d.rate, d.state, d.rule, d.block, d.backlog, d.stalls, d.delay, d.trim, d.decoder, d.lost, d.playing], [48000, 'running', 'safari', 256, 256, 0, 300, 2, 'pcm', 1, 'playing']);
+  assert.equal(d.outputLatency, 14);
+  assert.ok(Math.abs(d.correction - 14 - 4 * 256 / 48) < 0.001, String(d.correction));
+  assert.ok(d.stampSpread < 0.4 && d.stampAge >= 0 && d.stampAge < 2, JSON.stringify(d));
+  assert.equal(r.player.diagnose().rule, 'safari'); // still answers after the end
 });
 
 test('wrong clocks: offset and skew of the host time do not show', async () => {
@@ -262,7 +377,51 @@ test('playAt: the right moment, whatever the music, the delay and the volume are
   at.forEach((t, i) => assert.ok(Math.abs(t - 500 - i * 300) < 0.1, `${i}: ${t}`));
 });
 
+test('the size of a callback: right or silent, from the first sound on', async () => {
+  for (const block of [128, 256, 512, 1024]) for (const late of [0, 3]) {
+    const o = { block, late, latency: 14 };
+    const r = await play({ card: new WebKitCard(o), seconds: 6, delay: 250, settle: 0 });
+    const found = pulsesOf(r, 250);
+    assert.ok(worst(found) < 0.8, `${JSON.stringify(o)}: ${found.filter(p => Math.abs(p.off) >= 0.8).map(p => `${p.k * 125}: ${p.off.toFixed(1)}`)}`);
+    assert.ok(found[0].k * 125 < 900, `${JSON.stringify(o)}: silent until ${found[0].k * 125} ms`);
+    assert.equal(r.player.diagnose().block, block);
+  }
+  // Chrome with callbacks of 128: reports come every 13 blocks, so currentTime moves in steps of 1664 and nothing else.
+  const r = await play({ card: new Card({ block: 128 }), seconds: 4, delay: 250, settle: 0 });
+  assert.ok(worst(pulsesOf(r, 250)) < 0.2 && r.player.diagnose().rule === 'chrome');
+});
+
+test('Safari works out timeOrigin anew whenever the wall clock is corrected: nothing moves', async () => {
+  const real = performance.timeOrigin;
+  let moved = 0;
+  Object.defineProperty(performance, 'timeOrigin', { get: () => real + moved, configurable: true });
+  try {
+    const r = await play({ card: new WebKitCard(), seconds: 6, delay: 300, at: { 1500: () => { moved = 1; }, 3000: () => { moved = 4000; } } });
+    const found = pulsesOf(r, 300);
+    assert.ok(found.length >= 47 && worst(found) < 0.6, `${found.length} ${worst(found)}`);
+  } finally { delete performance.timeOrigin; }
+});
+
+test('OutputClock: long and changing callbacks do not make Chrome look like another browser', () => {
+  asSafari(false);
+  const ctx = { sampleRate: 44100, currentTime: 0, outputLatency: 0.024 };
+  const c = new OutputClock(ctx), start = time, rules = new Set();
+  let frame = 0;
+  for (let i = 0; i < 900; i++) {
+    const size = 128 * [3, 6, 8, 8, 8, 8][Math.floor(i / 9) % 6];
+    frame += 13 * 128;
+    time = start + frame / 44.1;
+    ctx.currentTime = 1 + frame / 44100;
+    ctx.getOutputTimestamp = () => ({ contextTime: ctx.currentTime - 0.027, performanceTime: Math.round(time) }); // 3 ms on top, not a whole callback; and whole ms
+    c.pace({ calls: 2, called: 2 * size, callAt: frame });
+    c.sample();
+    if (c.ready) rules.add(`${c.rule} ${c.extra}`);
+  }
+  assert.deepEqual([...rules], ['chrome 0']);
+});
+
 test('OutputClock: a saw-tooth of 5 ms is averaged out', () => {
+  asSafari(false);
   const ctx = { sampleRate: 48000, currentTime: 0, outputLatency: 0.03 };
   const c = new OutputClock(ctx);
   const start = time;

@@ -11,6 +11,7 @@ if (typeof registerProcessor === 'function') {
 
 export async function record(engine, seconds) {
   const { ctx, mixNode } = engine;
+  const { origin } = await import('../../js/time.js'); // read once, as the players do
   await ctx.audioWorklet.addModule('./dev/lab/e2e-recorder.js');
   const tap = new AudioWorkletNode(ctx, 'e2e-tap', { numberOfOutputs: 0 });
   mixNode.output.connect(tap);
@@ -23,7 +24,7 @@ export async function record(engine, seconds) {
       if (blocks.length % 20 === 0) {
         // The sample at contextTime leaves the device at performanceTime.
         const { contextTime, performanceTime } = ctx.getOutputTimestamp();
-        pairs.push(performance.timeOrigin + performanceTime - contextTime * 1000);
+        pairs.push(origin + performanceTime - contextTime * 1000);
       }
       if (data.frame - blocks[0].frame >= total) done();
     };

@@ -3,6 +3,7 @@
 // This runs on the page, not in the worker that prepares the pictures: what the page draws in an animation frame is on
 // the screen exactly one refresh later, every time. What a worker draws on its canvas takes one refresh or two, decided
 // by chance when it starts (measured: dev/lab/cinema-screen.mjs), and that would be 17 ms nobody can account for.
+import { origin } from '../time.js';
 export class PictureShow {
   #ctx; #raf = 0; #queue = []; #times = []; #last = 0; #cos = 0; #sin = 0; #phase = 0; #seen = null;
   el = document.createElement('canvas');
@@ -25,7 +26,7 @@ export class PictureShow {
     this.#last = ts;
     if (this.#times.length > 9) this.#times.shift();
     const beat = [...this.#times].sort((a, b) => a - b)[this.#times.length >> 1] || 1000 / 60;
-    let due = performance.timeOrigin + ts + beat - this.shift;
+    let due = origin + ts + beat - this.shift;
     due += this.#slack(due, beat);
     let n = 0;
     while (n < this.#queue.length && this.#queue[n].t <= due) n++;

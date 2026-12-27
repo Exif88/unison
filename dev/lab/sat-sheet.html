@@ -23,6 +23,8 @@ const STATES = {
   searching: ['searching'], connecting: ['connecting'], syncing: ['syncing'],
   playing: ['playing', {}, calm],
   kick: ['playing', {}, kick],
+  tuned: ['playing', { tuned: true }, calm],
+  ahead: ['playing', { tuned: true, hostOriginal: true }, calm],
   surround: ['playing', surround, kick],
   long: ['playing', { name: 'Grandma’s old iPad in the kitchen', color: '#B8E04A' }, calm],
   quiet: ['quiet', { color: '#FF7AC6', name: 'Pixel 9' }],

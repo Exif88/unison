@@ -27,32 +27,10 @@ const SECONDS = 30;
 
 const mod = (a, b) => ((a % b) + b) % b;
 
-// Windowed sinc, one row per fraction of a sample. Below 48 kHz the cut-off moves down with the context's rate.
-function kernel(ratio) {
-  const taps = 4 * Math.ceil(8 / ratio);
-  const cut = 0.94 * ratio;
-  const beta = 7.5;
-  const bessel = x => { let s = 1, t = 1; for (let k = 1; k < 30; k++) { t *= (x / (2 * k)) ** 2; s += t; } return s; };
-  const table = new Float32Array((PHASES + 1) * taps);
-  for (let p = 0; p <= PHASES; p++) {
-    let sum = 0;
-    for (let t = 0; t < taps; t++) {
-      const x = t - (taps / 2 - 1) - p / PHASES;
-      const w = Math.abs(x) >= taps / 2 ? 0 : bessel(beta * Math.sqrt(1 - (2 * x / taps) ** 2));
-      const v = w * (x ? Math.sin(Math.PI * cut * x) / (Math.PI * x) : cut);
-      table[p * taps + t] = v;
-      sum += v;
-    }
-    for (let t = 0; t < taps; t++) table[p * taps + t] /= sum;
-  }
-  return { taps, table };
-}
-
 class UnisonPlayer extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions: { taps, table } }) {
     super();
-    const { taps, table } = kernel(Math.min(1, sampleRate / RATE));
-    this.taps = taps;
+    this.taps = taps;            // the resampler, see kernel() in player.js
     this.table = table;
 
     this.left = new Float32Array(SIZE);
@@ -78,6 +56,11 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.frame = 0;              // context frame of the block being made, see process()
     this.next = 0;               // and of the one after it
     this.skipped = 0;
+    this.missed = 0;             // frames the browser never asked for, ever
+    this.wall = 0;               // ms at the last block
+    this.callAt = -1;            // frame at which the browser's latest callback began, see pace()
+    this.calls = this.called = 0;
+    this.pause = 0.6 * 128000 / sampleRate; // ms between two blocks that belong to different callbacks, at least
     this.line = null;
     this.head = 0;
     this.rate = 1;
@@ -97,8 +80,7 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.duckUntil = -1;
 
     // Loudness is measured when a sample is written and reported when it leaves the speaker.
-    // An odd number of blocks: only so does the page find out how many the browser renders at a time.
-    this.every = Math.round(sampleRate / 30 / 128) | 1;
+    this.every = Math.round(sampleRate / 30 / 128) | 1; // odd: the page looks at every part of a callback in turn
     this.levels = { rms: new Float32Array(128), peak: new Float32Array(128), low: new Float32Array(128) };
     this.levelAt = 0;
     this.quanta = 0;
@@ -113,7 +95,10 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.peakNeed = new Float32Array(SECONDS);
     this.late = 0;
     this.errSum = this.errCount = 0;
-    this.out = { frame: 0, rms: 0, peak: 0, low: 0, full: false, state: 'empty', errorMs: 0, late: 0, needMs: 0, ratePpm: 0 };
+    this.out = {
+      frame: 0, rms: 0, peak: 0, low: 0, full: false, state: 'empty', errorMs: 0, late: 0, needMs: 0, ratePpm: 0,
+      missed: 0, calls: 0, called: 0, callAt: 0,
+    };
 
     this.alive = true;
     this.port.onmessage = e => this.take(e.data);
@@ -307,7 +292,9 @@ class UnisonPlayer extends AudioWorkletProcessor {
     // while a context starts. So: never back, and forward only together with the browser.
     this.frame = Math.max(currentFrame, this.next);
     this.skipped = this.frame - this.next;
+    if (this.next) this.missed += this.skipped;
     this.next = this.frame + n;
+    this.pace();
 
     const want = this.target(this.frame);
     if (want === want) this.music(want, n, L, R);
@@ -315,6 +302,17 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.finish(n, L, R);
     if (++this.quanta % this.every === 0) this.report(this.every * n);
     return this.alive;
+  }
+
+  // The sound card asks for several blocks at once, and how many is a part of the way to the speaker that Safari does not
+  // tell. Blocks of one callback follow each other at once, the next callback takes its time. Whole ms are all there is.
+  pace() {
+    const wall = Date.now();
+    if (wall - this.wall > this.pause) {
+      if (this.callAt >= 0) { this.calls++; this.called += this.frame - this.callAt; }
+      this.callAt = this.frame;
+    }
+    this.wall = wall;
   }
 
   // Only a browser with another block size than 128 ever comes here, and only once.
@@ -454,6 +452,10 @@ class UnisonPlayer extends AudioWorkletProcessor {
     out.rms = levels.rms[k];
     out.peak = levels.peak[k];
     out.low = levels.low[k];
+    out.calls = this.calls;
+    out.called = this.called;
+    out.callAt = this.callAt;
+    this.calls = this.called = 0;
     out.full = this.levelAt % 8 === 0;
     if (out.full) {
       const ahead = this.newest * FRAME + FRAME - this.head;
@@ -463,6 +465,7 @@ class UnisonPlayer extends AudioWorkletProcessor {
       out.needMs = this.need();
       out.ratePpm = this.playing ? (this.rate * sampleRate / RATE - 1) * 1e6 : 0;
       this.errSum = this.errCount = 0;
+      out.missed = this.missed;
     }
     this.port.postMessage(out);
   }

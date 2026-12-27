@@ -2,8 +2,8 @@
 
 Play something on one device and hear it from all of them, in sync.
 
-One device plays: a browser tab (Spotify's web player, YouTube, anything), the whole computer, your own files, a
-microphone or line-in. The others open the same page, scan the code and are speakers from then on. No app, no account.
+One device plays: a browser tab (Spotify's web player, YouTube, SoundCloud, anything), your own files, a microphone or
+line-in. The others open the same page, scan the code and are speakers from then on. No app, no account.
 
 **Open it:** <https://exif88.github.io/unison/>
 
@@ -14,9 +14,8 @@ microphone or line-in. The others open the same page, scan the code and are spea
 
 ## Good to know
 
-- **Spotify:** use the web player in a tab. The tab is silenced and comes back in sync with everybody else. The Spotify
-  app works through *the whole computer*, but its own sound cannot be silenced from a page: turn the notebook's volume
-  to zero and let the other devices play.
+- **Spotify:** use the web player, open.spotify.com, in a tab. Its app cannot be used: only a browser tab can be held
+  back, so that this computer plays at the same moment as everybody else.
 - **Films:** choose the *Film* delay, or *Watch here in sync*: the picture is then shown exactly as late as the sound.
   Services with copy protection may show a black picture there.
 - **Surround:** switch to *Surround* and drag the devices to where they stand. Sound in a browser is stereo, so the back

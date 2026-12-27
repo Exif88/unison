@@ -33,16 +33,17 @@ export function createSatSession({ room }) {
     phase: 'ready', room, name: saved.name || suggestName(), kind: deviceKind(), color: '#E9E6DF', colorId: 'chalk',
     hostName: '', role: 'all', layout: 'party', gain: saved.gain ?? 1, muted: false, trim: saved.trim || 0, delay: 350,
     inSync: false, errorMs: 0, rtt: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0, codec: 'opus', path: 'direct',
-    others: 0, identify: 0, dataMB: 0, error: null,
+    others: 0, identify: 0, dataMB: 0, error: null, hostOriginal: false,
+    tuned: saved.tunedIn === room, // how late a speaker is stays the same, but against whom was measured only there
   });
   const levels = createLevels();
   const save = () => {
-    const { name, gain, trim } = store.state;
-    remember.set('sat', { name, gain, trim, tuned });
+    const { name, gain, trim, tuned } = store.state;
+    remember.set('sat', { name, gain, trim, tunedIn: tuned ? room : null });
   };
   let engine = null, signal = null, link = null, linkState = 'closed', live = false, stats = {}, attaching = null;
   let awake = null, stopReturn = null, reports = 0, lostBefore = 0, over = null;
-  let tuned = !!saved.tuned, path = 'unknown', bytes = 0, loudest = 0;
+  let path = 'unknown', bytes = 0, loudest = 0;
 
   // One place decides what the person sees, from everything that is known.
   function judge() {
@@ -117,7 +118,7 @@ export function createSatSession({ room }) {
       // Sent away by the host, or another tab of this device took over.
       if (state === 'closed') { close(link.why === 'kicked' ? 'kicked' : 'detached'); return; }
       if (state === 'open') {
-        const { name, kind, gain, muted, trim } = store.state;
+        const { name, kind, gain, muted, trim, tuned } = store.state;
         link.send({ t: 'hello', v: VERSION, name, kind, opus, gain, muted, trim, tuned });
         clock.start();
       } else clock.stop();
@@ -136,7 +137,7 @@ export function createSatSession({ room }) {
     const { player, mixNode, clock } = engine;
     if (m.t === 'set') {
       const p = {};
-      for (const k of ['name', 'color', 'colorId', 'hostName', 'codec', 'layout', 'role', 'others', 'delay', 'gain', 'muted', 'trim']) {
+      for (const k of ['name', 'color', 'colorId', 'hostName', 'codec', 'layout', 'role', 'others', 'delay', 'gain', 'muted', 'trim', 'tuned', 'hostOriginal']) {
         if (m[k] !== undefined) p[k] = m[k];
       }
       if ('delay' in p) player.delay = p.delay;
@@ -145,7 +146,6 @@ export function createSatSession({ room }) {
       if ('trim' in p) player.trim = p.trim;
       if (m.mix) mixNode.set(m.mix, { rampMs: 80 });
       if (m.live !== undefined) live = m.live;
-      if (m.tuned) tuned = true;
       store.set(p);
       if ('trim' in p || 'gain' in p || 'name' in p) save();
       judge();
@@ -191,7 +191,7 @@ export function createSatSession({ room }) {
     detach() { close('detached'); },
     setGain(gain) { if (engine) engine.player.gain = gain; mine({ gain }); },
     setMuted(muted) { if (engine) engine.player.muted = muted; mine({ muted }); },
-    setTrim(trim) { if (engine) engine.player.trim = trim; mine({ trim }); },
+    setTrim(trim) { if (engine) engine.player.trim = trim; mine({ trim, tuned: false }); },
     setName(name) { if (name.trim()) mine({ name: name.trim().slice(0, 40) }); },
     destroy() { close('detached'); },
   };

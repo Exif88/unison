@@ -187,10 +187,26 @@ test('a device getting into step stands out, and stops doing so', async () => {
   await open('n=3&states=ok,syncing,ok');
   const apart = () => page.$eval('.room-device:nth-child(2) .room-ghost', e => +e.style.opacity || 0);
   assert.ok(await apart() > 0.9);
-  assert.equal((await discs())[1].what, 'Getting in sync');
+  assert.equal((await discs())[1].what, 'Getting in time');
   await page.evaluate(() => session.setDevice('d1', { state: 'ok' }));
   await sleep(1900);
   assert.equal(await apart(), 0);
+});
+
+test('says who is not tuned yet, and how far ahead the original is', async () => {
+  await open('n=3&states=ok');
+  const what = async () => (await discs()).map(d => d.what);
+  assert.deepEqual(await what(), ['Not tuned yet', '', ''], 'the tuned ones need no words');
+  await page.evaluate(() => {
+    session.setDevice('d0', { original: true, muted: true });
+    map.update(session.state.devices, { layout: 'party', ahead: 350 });
+  });
+  assert.deepEqual(await what(), ['350 ms ahead', '', '']);
+  await page.evaluate(() => map.update(session.state.devices, { layout: 'surround', ahead: 0 }));
+  assert.deepEqual(await what(), ['Volume at zero', 'Left', 'Right']);
+  await page.evaluate(() => session.setDevice('d0', { original: false, muted: false }));
+  await page.evaluate(() => map.update(session.state.devices, { layout: 'surround' }));
+  assert.deepEqual(await what(), ['Middle', 'Left', 'Right'], 'in surround the place matters more');
 });
 
 test('a device made the bass by hand stays it, wherever it stands', async () => {

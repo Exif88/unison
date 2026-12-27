@@ -57,6 +57,24 @@ advances exactly like the capture clock does (no jitter from message timing).
 Playing rule: the sample with `pts` leaves the speaker at host ms `pts + delay + trim`. Trim is per device (positive =
 later), stored per device, set by hand or by the microphone tuning.
 
+## Anybody can play (27 December)
+
+What the user wants: no extra program, all sound goes through the browser. Everybody in the room can put something on,
+also from a phone, and take over from somebody else without anybody reconnecting. Always in sync, as simple as possible.
+
+Words: the **hub** is the device all others are connected to (today's "host"). People never read that word. The **player**
+is the device whose sound everybody hears: any device in the room, one at a time. Every device is a speaker.
+
+- **Only what the browser can hold back is played.** On a computer that is a browser tab (Chrome, Edge). Never a window or
+  the whole computer: it would be heard early on that device.
+- **Taking over:** whoever starts something is the player from then on, the one before stops. No question, no reconnect.
+  A player that is not the hub encodes its sound, stamps it with the hub's time (its own `Clock`) and sends it up to the
+  hub; the hub passes the same packets on to everybody else and plays them itself. The player plays its own packets too.
+- **Links:** a phone cannot hear its own apps or tabs, no browser allows that. So a link (YouTube, SoundCloud, Spotify, …)
+  put on by a phone is played by a computer in the room, in its player window, and heard by all. What a browser can play
+  by itself (own files, radio, open streams) a phone plays alone.
+- **When the hub goes,** the room goes on: another device takes its place under the same code.
+
 ## Files and owners
 
 | # | Owner | Files |
@@ -64,7 +82,7 @@ later), stored per device, set by hand or by the microphone tuning.
 | 1 | Signal | `js/net/signal.js`, `js/net/mqtt.js`, `js/net/crypto.js`, `js/net/pipe.js`, `relay/` (own relay for the NAS) |
 | 2 | Link | `js/net/link.js` |
 | 3 | Clock | `js/sync/clock.js` |
-| 4 | Capture | `js/audio/source.js`, `js/audio/capture-worklet.js`, `js/audio/encoder.js` |
+| 4 | Capture (see also "Anybody can play") | `js/audio/source.js`, `js/audio/capture-worklet.js`, `js/audio/encoder.js` |
 | 5 | Player | `js/audio/player.js`, `js/audio/player-worklet.js` |
 | 6 | Tuning | `js/sync/tuning.js`, `js/sync/chirp.js` |
 | 7 | Host view | `js/ui/home-view.js`, `js/ui/host-view.js`, `js/ui/tooltip.js`, `css/host.css`, `fonts/` |

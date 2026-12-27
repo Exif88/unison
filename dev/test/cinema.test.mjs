@@ -49,7 +49,7 @@ test('controls go after two seconds and come back; [ and ] move the picture and 
   await page.mouse.move(300, 300);
   await page.mouse.move(320, 310);
   assert.equal(await quiet(), false);
-  assert.equal(await text('.cinema-speakers'), '4 speakers in sync');
+  assert.equal(await text('.cinema-speakers'), '4 speakers play along');
   await sleep(2400);
   assert.equal(await quiet(), true);
   await page.keyboard.press('BracketRight');
