@@ -39,21 +39,26 @@ const LISTEN_MOST = 90_000;      // nobody stays silent longer than this for a m
 const SURE_AFTER = 900;          // nobody else says that the room is theirs
 const SILENCE = { rms: 0, peak: 0, low: 0 };
 
+// ?home in the address: this device is always there (a computer nobody looks at). Its room keeps its code for good, and the
+// others keep the room on their start page.
+const isHome = new URLSearchParams(globalThis.location?.search).has('home');
+
 export function createHostSession(given = null) {
   const keep = given ? () => {} : remember.set; // a satellite's page remembers things in its own way
-  const selfId = given?.id || remember.get('id', 'tab') || newId();
-  keep('id', selfId, 'tab');
+  const home = !given && isHome, area = home ? 'local' : 'tab';
+  const selfId = given?.id || remember.get('id', area) || newId();
+  keep('id', selfId, area);
   // The room outlives a reload, so everybody attached comes back by themselves.
-  let room = given?.room || remember.get('room', 'tab');
+  let room = given?.room || remember.get('room', area);
   let isNew = !room || !isCode(room);
   if (isNew) room = newCode();
-  let term = given?.term || (!isNew && remember.get('term', 'tab')) || 1;
-  keep('room', room, 'tab');
-  keep('term', term, 'tab');
+  let term = given?.term || (!isNew && remember.get('term', area)) || 1;
+  keep('room', room, area);
+  keep('term', term, area);
 
   const query = OWN_RELAY ? '?relay=' + encodeURIComponent(OWN_RELAY) : '';
   const linkFor = code => `${location.origin}${location.pathname.replace(/index\.html$/, '')}${query}#${code}`;
-  const seats = given?.seats || remember.get('seats', 'tab') || {}; // id → what was decided here about that device
+  const seats = given?.seats || remember.get('seats', area) || {}; // id → what was decided here about that device
   const place = { x: 0, y: -0.8, ...seats[selfId] };
   const self = {
     id: selfId, self: true, name: remember.get('name') || suggestName(), kind: deviceKind(), state: 'ok',
@@ -74,7 +79,7 @@ export function createHostSession(given = null) {
   }
   const store = createStore({
     phase: 'idle', room, link: linkFor(room), hub: true, signal: { up: 0, total: 0 }, source: null, playing: null, wish: null, asked: null, stage: self.stage === 'open' ? 'open' : 'closed', level: 0,
-    delay: { mode: 'auto', ms: 350, needMs: 0, ...pick(given?.delay, ['mode', 'ms']) }, layout: given?.layout || 'party', devices: all, tuning: null, lineup: null, error: null, can, finds: false,
+    delay: { mode: 'auto', ms: 350, needMs: 0, ...pick(given?.delay, ['mode', 'ms']) }, layout: given?.layout || 'party', devices: all, tuning: null, lineup: null, error: null, can, finds: false, home, offers: null,
   });
   const keeper = Object.assign(new DelayKeeper(), given?.delay);
   const clock = given ? given.engine.clock : new RoomClock();
@@ -332,6 +337,17 @@ export function createHostSession(given = null) {
     else if (current) peers.get(current.id)?.link.send({ t: 'transport', action, value });
   }
 
+  // What this device plays by itself when somebody starts it somewhere else: { spotify: 'Web Player (Chrome)' } = in the
+  // Spotify app, the device with this name.
+  function setOffers(offers) {
+    const said = Object.entries(offers || {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => [k, v.slice(0, 60)]);
+    const next = said.length ? Object.fromEntries(said) : null;
+    if (JSON.stringify(next) === JSON.stringify(store.state.offers)) return;
+    store.set({ offers: next });
+    broadcast({ t: 'set', offers: next });
+  }
+  function setTitle(text) { if (engine) engine.studio.title = String(text ?? '').trim().slice(0, 200); }
+
   // ---- links that somebody wants to hear ------------------------------------------------------------------------
 
   let wishTimer = 0;
@@ -397,7 +413,7 @@ export function createHostSession(given = null) {
       signal, claim: { id: selfId, page: newId(), term, at: given?.at ?? clock.toHost(now()) },
       onlost() {
         clearTimeout(sureTimer);
-        if (!given) { remember.set('room', null, 'tab'); remember.set('seats', null, 'tab'); } // the next one is a new one
+        if (!given) { remember.set('room', null, area); remember.set('seats', null, area); } // the next one is a new one
         session.onmoved?.(room);
       },
     });
@@ -436,7 +452,7 @@ export function createHostSession(given = null) {
   }
 
   const seatOf = id => seats[id] ||= {};
-  function saveSeat(id, p) { Object.assign(seatOf(id), p); keep('seats', seats, 'tab'); }
+  function saveSeat(id, p) { Object.assign(seatOf(id), p); keep('seats', seats, area); }
   function forgetLater(id, left) {
     setTimeout(() => { if (!peers.has(id) && seatOf(id).leftAt === left) removeDevice(id); }, AWAY_KEEP);
   }
@@ -485,7 +501,7 @@ export function createHostSession(given = null) {
       t: 'set', v: VERSION, name: d.name, color: d.color, colorId: d.colorId, hostName: device(selfId).name, codec: d.codec,
       delay: keeper.ms, layout: store.state.layout, role: d.role, gain: d.gain, muted: d.muted, trim: d.trim,
       live: store.state.phase === 'live', formats, rate: bits, hush: !!tuneAbort,
-      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(), room: roomToKeep(), finds: finding.can,
+      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(), room: roomToKeep(), finds: finding.can, home, offers: store.state.offers,
     });
     finding.holds(id, !!m.finds);
     if (m.play) {
@@ -714,7 +730,7 @@ export function createHostSession(given = null) {
     levels: () => engine?.level || SILENCE,
     bands: out => engine ? engine.listener.bands(out) : out.fill(0),
     get engine() { return engine; },
-    start, chooseSource, stopSource, setDevice, tune, transport,
+    start, chooseSource, stopSource, setDevice, tune, transport, setOffers, setTitle,
     openStage: () => { store.set({ error: null }); return stage.open().catch(fail); },
     async wish(link, title) {
       // The click for it is one of this page already: no reason to ask.
@@ -758,8 +774,8 @@ export function createHostSession(given = null) {
       room = newCode();
       isNew = true;
       term = 1;
-      keep('room', room, 'tab');
-      keep('term', term, 'tab');
+      keep('room', room, area);
+      keep('term', term, area);
       store.set({ room, link: linkFor(room), devices: store.state.devices.filter(d => d.self).map(d => ({ ...d, tuned: false })) });
       openRoom();
       tellFormats();

@@ -3,11 +3,13 @@
 import { STATIONS } from '../audio/radio.js';
 import { h, hide, icon, put } from './bits.js';
 import { clockTime, computerFor } from './playing.js';
+import { SERVICES, mark } from './services.js';
 
 /**
  * createPlaySheet({ session, mine, redraw }) → {
  *   el, draw(state), close()
  *   search()      the field with the keyboard up, call it straight from the tap      more()   files, radio, microphone, beat
+ *   paste(service)  somebody went to the app of this service for a link: when they are back, "Paste" is all there is
  *   tab()         the browser asks which tab                    pick()   own files      radio()  the stations
  *   run(start)    starts something and, when it fails, says what to do about it          files(list)   files that were dropped
  *   preview()     only the first seconds of a song play: says what to do about it
@@ -16,7 +18,7 @@ import { clockTime, computerFor } from './playing.js';
  */
 export function createPlaySheet({ session, mine, redraw }) {
   let state = session.state;
-  let face = '';            // 'search' | 'ways' | 'radio' | 'trouble'
+  let face = '';            // 'search' | 'paste' | 'ways' | 'radio' | 'trouble'
   let retry = null;         // what "Try again" does
   let busy = false;
   let waiting = null;
@@ -81,7 +83,7 @@ export function createPlaySheet({ session, mine, redraw }) {
     const picture = h('span', { class: 'ps-cover' }, icon('file', 26), cover && h('img', { src: cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }));
     return h('li', {}, h('button', { type: 'button', onclick: () => tapped(song) }, picture,
       h('span', { class: 'ps-name' }, h('b', {}, title), h('span', {}, artist)),
-      mark(sources[0]), h('span', { class: 'num' }, ms ? clockTime(ms) : '')));
+      h('span', { class: 'ps-mark', ...(SERVICES[sources[0]] && { role: 'img', 'aria-label': `from ${SERVICES[sources[0]].name}` }) }, mark(sources[0], 20)), h('span', { class: 'num' }, ms ? clockTime(ms) : '')));
   }
 
   function tapped(song) {
@@ -104,6 +106,40 @@ export function createPlaySheet({ session, mine, redraw }) {
     drawTrouble({ code: 'nobody' });
   }
 
+  // ---------------------------------------------------------------- back from another app, with a link
+
+  const pasteHow = h('p', { 'aria-live': 'polite' });
+  const pasteDo = h('button', { class: 'ps-paste', type: 'button', onclick: () => pasted() }, 'Paste');
+  const pasteAgain = h('a', { class: 'ps-other', target: '_blank', rel: 'noopener' });
+  const pasteFace = h('div', { class: 'ps-face ps-back' }, pasteHow, pasteDo, pasteAgain);
+  let beforeIt = null; // what lay in the clipboard when they left; only known where the browser may look without asking
+
+  const mayLook = async () => {
+    try { return (await navigator.permissions.query({ name: 'clipboard-read' })).state === 'granted'; } catch { return false; }
+  };
+  async function paste(service) {
+    const { name, app } = SERVICES[service];
+    put(pasteHow, `In ${name}: Share, Copy link.`);
+    put(pasteAgain, `Back to ${name}`);
+    pasteAgain.href = app;
+    show('paste');
+    open();
+    beforeIt = await mayLook() ? await navigator.clipboard.readText().catch(() => '') : null;
+  }
+  async function pasted(text) {
+    try { text ??= await navigator.clipboard.readText(); } catch { search(); return; } // then by hand, into the field
+    const songs = await linkIn(text.trim()).catch(() => null);
+    if (songs) tapped(songs[0]); else put(pasteHow, `No link yet. ${pasteHow.textContent.replace(/^No link yet\. /, '')}`);
+  }
+  // Where the browser allows it, coming back is enough.
+  async function isBack() {
+    if (document.hidden || face !== 'paste' || !el.open || beforeIt === null) return;
+    for (let i = 0; i < 20 && !document.hasFocus(); i++) await new Promise(done => setTimeout(done, 50));
+    const text = await navigator.clipboard.readText().catch(() => '');
+    if (text && text !== beforeIt) { beforeIt = text; pasted(text); }
+  }
+  document.addEventListener('visibilitychange', isBack);
+
   // ---------------------------------------------------------------- files, radio, microphone, beat
 
   const picker = h('input', {
@@ -115,11 +151,11 @@ export function createPlaySheet({ session, mine, redraw }) {
 
   const way = (id, name, words, act) => h('button', { type: 'button', 'data-pick': id, onclick: act }, icon(id, 30), h('b', {}, name), h('span', {}, words));
   const micWay = way('mic', 'Microphone or line-in', 'A record player, an instrument', () => run(() => mine.choose('mic')));
+  const beatWay = way('test', 'Test beat', 'Is everybody together?', () => run(() => mine.choose('test')));
   const waysFace = h('div', { class: 'ps-face ps-ways' },
     way('file', 'Own files', 'Songs or a film', () => picker.click()),
     way('radio', 'Radio', STATIONS.slice(0, 2).map(s => s.name).join(', '), () => radio()),
-    micWay,
-    way('test', 'Test beat', 'Is everybody together?', () => run(() => mine.choose('test'))));
+    micWay, beatWay);
 
   const radioFace = h('div', { class: 'ps-face ps-ways ps-radio' }, STATIONS.map(({ name, about, url }) =>
     h('button', { type: 'button', onclick: () => run(() => mine.choose('link', { link: url, title: name }), { title: name }) }, h('b', {}, name), h('span', {}, about))));
@@ -184,7 +220,7 @@ export function createPlaySheet({ session, mine, redraw }) {
 
   const heading = h('h2', { tabindex: -1 });
   const away = h('button', { class: 'ps-round', type: 'button', onclick: leave });
-  const faces = { search: searchFace, ways: waysFace, radio: radioFace, trouble: troubleFace };
+  const faces = { search: searchFace, paste: pasteFace, ways: waysFace, radio: radioFace, trouble: troubleFace };
   const body = h('div', { class: 'ps' }, h('header', {}, heading, form, away), h('div', { class: 'ps-body' }, Object.values(faces)), picker);
   const el = h('dialog', {
     class: 'ps-sheet', 'aria-label': 'Play something',
@@ -199,7 +235,7 @@ export function createPlaySheet({ session, mine, redraw }) {
     for (const [name, box] of Object.entries(faces)) { box.classList.toggle('on', name === face); box.inert = name !== face; }
     body.dataset.face = face;
     hide(form, face !== 'search');
-    hide(heading, face === 'search');
+    hide(heading, face === 'search' || face === 'paste');
     put(heading, { ways: 'Play from here', radio: 'Radio' }[face] || '');
     const inside = face === 'radio' && from;
     away.replaceChildren(icon(inside ? 'back' : 'close', 26));
@@ -274,26 +310,15 @@ export function createPlaySheet({ session, mine, redraw }) {
     if (!el.open) return;
     const me = state.devices.find(d => d.self);
     el.style.setProperty('--device', me?.color || state.color);
-    hide(micWay, !state.can.mic);
+    hide(micWay, !state.can.mic || !canTab()); // on a phone only what one really does there
+    hide(beatWay, !canTab());
     body.toggleAttribute('data-busy', busy);
   }
 
   show('ways');
   return {
-    el, draw, close, search, more, radio, tab, run, files, preview, pick: () => picker.click(),
+    el, draw, close, search, paste, more, radio, tab, run, files, preview, pick: () => picker.click(),
     get waiting() { return waiting; },
-    destroy() { window.visualViewport?.removeEventListener('resize', screenLeft); },
+    destroy() { document.removeEventListener('visibilitychange', isBack); window.visualViewport?.removeEventListener('resize', screenLeft); },
   };
-}
-
-// Where a song comes from, as small as it matters.
-const MARKS = {
-  spotify: ['Spotify', '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7 9.300c3.600-1 7.200-.7 10.200.9M7.500 12.400c3-.8 5.900-.5 8.400.8M8 15.300c2.400-.6 4.600-.4 6.600.6" fill="none" stroke="var(--device)" stroke-width="1.700" stroke-linecap="round"/>'],
-  soundcloud: ['SoundCloud', '<path d="M2.500 13.500v3M5 12v4.500M7.500 10.500v6M10 8.500v8" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" fill="none"/><path d="M12 7.600a5 5 0 0 1 6.300 3.700 2.700 2.700 0 1 1 .7 5.300H12z" fill="currentColor"/>'],
-  audius: ['Audius', '<path d="M12 4 21 19.500h-5.200L12 12.600l-3.800 6.900H3z" fill="currentColor"/>'],
-  youtube: ['YouTube', '<rect x="1.500" y="5" width="21" height="14.500" rx="4.200" fill="currentColor"/><path d="m10 9.200 5.400 3L10 15.300z" fill="var(--device)"/>'],
-};
-function mark(service) {
-  const [name, art] = MARKS[service] || [];
-  return h('span', { class: 'ps-mark', ...(name && { role: 'img', 'aria-label': `from ${name}` }), html: name ? `<svg width="20" height="20" viewBox="0 0 24 24">${art}</svg>` : '' });
 }

@@ -1,7 +1,9 @@
-// The first page of a phone that comes without a code: type the one that stands on the computer, or open a room here. On a
-// computer there is nothing to choose: its room is open at once.
+// The first page. A device that was in a room before gets that room by name, large, and one tap brings it back in. A phone that
+// comes without a code can type the one that stands on the computer, or open a room here. A computer that knows no room has
+// nothing to choose: its own is open at once.
 import { CODE_LENGTH, COLORS, cleanCode, isCode } from '../config.js';
-import { h } from './bits.js';
+import { joinByTap, rooms } from '../session/rooms.js';
+import { h, icon } from './bits.js';
 import { deviceKind } from './platform.js';
 
 // The devices lying around in the dark. They start out of step and fall into unison: that is the whole idea.
@@ -55,7 +57,8 @@ export function codeField(join) {
 }
 
 export function mountHome(root, { host, join }) {
-  if (['laptop', 'desktop'].includes(deviceKind())) {
+  const known = rooms.list();
+  if (!known.length && ['laptop', 'desktop'].includes(deviceKind())) {
     host();
     return { destroy() {} };
   }
@@ -66,15 +69,31 @@ export function mountHome(root, { host, join }) {
   });
 
   const code = codeField(join);
-  const enter = h('section', { class: 'hm-way hm-join' }, h('h2', {}, 'Type the code of the room'), code.el);
-  const open = h('section', { class: 'hm-way hm-open' },
-    h('button', { class: 'btn hm-go', type: 'button', onclick: () => host() }, 'Open a room here'));
+  const enter = h('section', { class: 'hm-way hm-join' }, known.length ? null : h('h2', {}, 'Type the code of the room'), code.el);
+  const type = h('button', { class: 'btn hm-go', type: 'button', onclick() { type.hidden = true; enter.hidden = false; code.focus(); } }, 'Type a code');
+  const open = h('button', { class: 'btn hm-go', type: 'button', onclick: () => host() }, 'Open a room');
+  type.hidden = !known.length;
+  enter.hidden = !!known.length;
 
-  const view = h('main', { class: 'hm' },
+  const list = h('div', { class: 'hm-rooms' }, known.map(({ code: room, name, home }) => {
+    const row = h('div', { class: `hm-room ${home ? 'home' : ''}` },
+      h('button', { type: 'button', onclick() { joinByTap(room); join(room); } }, name),
+      h('button', {
+        class: 'hm-forget', type: 'button', 'aria-label': `Forget ${name}`,
+        onclick() {
+          rooms.forget(room);
+          row.remove();
+          if (!list.childElementCount) { view.classList.remove('knows'); type.hidden = true; enter.hidden = false; }
+        },
+      }, icon('close', 22)));
+    return row;
+  }));
+
+  const view = h('main', { class: `hm ${known.length ? 'knows' : ''}` },
     h('div', { class: 'hm-scene', 'aria-hidden': 'true' }, lit.map(d => d.el)),
     h('p', { class: 'hm-mark' }, 'Unison'),
     h('h1', {}, 'Every phone around you, one big speaker.'),
-    h('div', { class: 'hm-ways' }, enter, open),
+    list, h('div', { class: 'hm-ways' }, enter, type, open),
     h('p', { class: 'hm-foot' }, 'Free, no app, no account.'));
   root.append(view);
 

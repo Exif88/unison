@@ -52,6 +52,24 @@
 .now.asks .now-from { font-size: 19px; font-weight: 720; letter-spacing: -.02em; }
 .now canvas { display: none; }
 
+/* The services by name: three equal ways, each opens its own app. */
+.mark { display: grid; }
+.now-apps, .now-how { grid-column: 1 / -1; }
+.now-apps { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.now-app {
+  --hole: var(--ink); display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 80px; border-radius: 18px; background: var(--ink); color: var(--text);
+  font-size: 16px; font-weight: 640; letter-spacing: -.02em; text-decoration: none; transition: transform .15s var(--ease), background .15s;
+}
+.now-app:hover { background: #24272B; --hole: #24272B; }
+.now-app:active { transform: scale(.97); }
+.now[data-who=none] .now-app { --hole: var(--text); background: var(--text); color: var(--ink); }
+.now[data-who=none] .now-app:hover { --hole: #fff; background: #fff; }
+.now-how { margin: -5px 0 -2px; font-size: 16px; font-weight: 520; line-height: 1.3; }
+/* The search is one way among others there, and silence needs one line only: but the slab keeps its height. */
+.home .now-words { display: grid; align-content: center; min-height: 54px; }
+.home[data-who=none] .now-from { display: none; }
+.home .now-find { min-height: 54px; background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; font-size: 18px; }
+
 /* Play, pause, next, position. On the slab of a phone only the two one needs without looking. */
 .keys { display: flex; align-items: center; gap: 4px; }
 .keys button { display: grid; place-items: center; flex: none; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; }
@@ -75,6 +93,23 @@
   .now .keys input[type=range] { --device: var(--ink); --line-strong: rgb(14 15 17 / .28); }
   .now .keys input::-webkit-slider-thumb { background: var(--ink); }
   .now .keys input::-moz-range-thumb { background: var(--ink); }
+}
+/* With the services: what plays and the search above them, the rest below. */
+@media (min-width: 641px) {
+  .now.home { row-gap: 10px; }
+  .home .now-words, .home .keys, .home .now-do { grid-row: 1; }
+  .home .now-apps { grid-row: 2; }
+  .home .now-app { grid-auto-flow: column; justify-content: center; align-items: center; gap: 12px; min-height: 76px; font-size: 21px; }
+  .home .now-how { grid-area: 3 / 1 / 4 / 3; align-self: center; margin: 0; }
+  .home .now-quiet { grid-row: 3; }
+}
+/* A phone on its side: two rows, so the name above them can still be read. */
+@media (min-width: 641px) and (max-height: 520px) {
+  .now.home { grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 12px; padding-block: 10px max(12px, env(safe-area-inset-bottom)); }
+  .home .now-do { grid-column: 4; }
+  .home .now-quiet { grid-area: 1 / 3; min-width: 0; }
+  .home .now-app { min-height: 54px; font-size: 18px; }
+  .home .now-how { display: none; }
 }
 /* A tablet in the hand: one row, but only what fits into it. */
 @media (min-width: 641px) and (max-width: 999px) {
@@ -107,6 +142,21 @@
 .ps-round { display: grid; place-items: center; width: 48px; height: 48px; margin-right: -8px; padding: 0; border: 0; border-radius: 50%; background: none; }
 .ps-round:hover { background: rgb(14 15 17 / .1); }
 
+/* Few ways, few lines. */
+[data-face=ways] .ps-body { min-height: 0; }
+[data-face=ways] .ps-face:not(.on) { display: none; }
+
+/* Back from the other app: one thing on the screen, as large as it goes. */
+.ps[data-face=paste] { height: min(calc(var(--tall, 100dvh) - 12px), 720px); grid-template-rows: auto minmax(0, 1fr); }
+[data-face=paste] header { position: absolute; right: max(20px, env(safe-area-inset-right)); }
+[data-face=paste] .ps-body { grid-row: 1 / 3; min-height: 0; }
+[data-face=paste] .ps-face:not(.on) { display: none; }
+.ps-back { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 16px; }
+.ps-back p { min-height: 62px; padding: 6px 56px 0 0; font-size: 21px; font-weight: 640; letter-spacing: -.025em; line-height: 1.25; text-wrap: balance; }
+.ps-paste { border: 0; border-radius: 30px; background: var(--ink); color: var(--device); font-size: clamp(72px, 22vw, 116px); font-weight: 760; letter-spacing: -.06em; transition: transform .15s var(--ease); }
+.ps-paste:active { transform: scale(.985); }
+a.ps-other { display: grid; place-items: center; color: inherit; text-decoration: none; }
+
 /* The search. The field stands at the top, where the keyboard never reaches it, and the songs run below it. */
 .ps-field { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; height: 62px; padding: 0 8px 0 18px; border-radius: 18px; background: var(--ink); color: var(--text); }
 .ps-field input { width: 100%; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 20px; font-weight: 550; letter-spacing: -.01em; text-overflow: ellipsis; }
@@ -132,7 +182,7 @@
 .ps-name b { font-size: 19px; font-weight: 660; letter-spacing: -.02em; line-height: 1.25; }
 .ps-name span { font-size: 16px; line-height: 1.3; }
 .ps-songs .num { font-size: 16px; text-align: right; }
-.ps-mark { opacity: .8; }
+.ps-mark { --hole: var(--device); opacity: .8; }
 .ps-nothing { position: absolute; left: 0; right: 0; top: 14px; font-size: 19px; font-weight: 560; }
 /* What was found stays while the next question is on its way; only a thin line runs. */
 .ps-search::before { content: ''; position: absolute; z-index: 1; left: 0; top: -9px; width: 34%; height: 3px; border-radius: 2px; background: var(--ink); opacity: 0; }

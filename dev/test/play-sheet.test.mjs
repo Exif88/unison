@@ -365,6 +365,92 @@ test('the first device is gone: one tap, and the room goes on from this one', as
   assert.equal(await shown('.now-find'), true);
 });
 
+// Going to another app and back, without going anywhere.
+const stayHere = () => page.evaluate(() => {
+  for (const a of document.querySelectorAll('.now-app, .ps-other')) a.addEventListener('click', e => { window.went = a.href; e.preventDefault(); }, { capture: true });
+});
+const clipboard = text => page.evaluate(t => { window.clip = t; Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => { window.reads = (window.reads || 0) + 1; if (window.clip === null) throw new Error('no'); return window.clip; } }, configurable: true }); }, text);
+
+test('at home: three services by name, the search below, everything else behind "More"', async () => {
+  await phone('quiet');
+  await page.evaluate(() => window.unison.mockHome());
+  await frames();
+  const seen = () => page.evaluate(() => [...document.querySelectorAll('.now a, .now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim()));
+  assert.deepEqual(await seen(), ['Spotify', 'SoundCloud', 'YouTube', 'Search a song', 'More']);
+  assert.equal(await text('.now-how'), 'In Spotify, pick “Web Player (Chrome)”.');
+  assert.deepEqual(await page.$$eval('.now-app', all => all.map(a => a.href)), ['https://open.spotify.com/search', 'https://soundcloud.com/search', 'https://www.youtube.com/']);
+  const sizes = await page.$$eval('.now-app', all => all.map(a => Math.round(a.getBoundingClientRect().width)));
+  assert.equal(new Set(sizes).size, 1, 'three equal ways');
+  await press('More');
+  assert.deepEqual(await page.$$eval('.ps-ways [data-pick]', all => all.filter(e => e.checkVisibility()).map(e => e.dataset.pick)), ['file', 'radio']);
+  // What it plays has the name that somebody gave it, and nothing moves when it begins.
+  await page.keyboard.press('Escape');
+  const place = () => page.$eval('.now-apps', e => Math.round(e.getBoundingClientRect().top));
+  const before = await place();
+  await page.evaluate(() => window.unison.mockHome({ playing: 'Golden Brown, The Stranglers' }));
+  await frames();
+  assert.equal(await text('.now-title'), 'Golden Brown, The Stranglers');
+  assert.equal(await text('.now-from'), 'From Home');
+  assert.equal(await place(), before);
+  await set({ offers: null });
+  await frames();
+  assert.deepEqual((await seen()).slice(0, 2), ['SoundCloud', 'YouTube'], 'only what it offers');
+});
+
+test('to SoundCloud and back: "Paste" is all there is, and one tap plays it', async () => {
+  await phone('quiet');
+  await page.evaluate(() => window.unison.mockHome());
+  await frames();
+  await stayHere();
+  await clipboard('no link in here');
+  await page.tap('.now-app:nth-child(2)');
+  await frames();
+  assert.equal(await page.evaluate(() => window.went), 'https://soundcloud.com/search');
+  const share = await page.$eval('.ps-paste', e => { const r = e.getBoundingClientRect(); return r.width * r.height / innerWidth / innerHeight; });
+  assert.ok(share > .4, `"Paste" takes ${Math.round(share * 100)} % of the screen`);
+  await sleep(400);
+  await page.tap('.ps-paste');
+  await frames();
+  assert.match(await text('.ps-back p'), /^No link yet\. In SoundCloud: Share, Copy link\.$/);
+  await clipboard('Listen to Flickermood by Forss on #SoundCloud\nhttps://soundcloud.com/forss/flickermood?si=1');
+  await page.tap('.ps-paste');
+  await frames();
+  assert.deepEqual(await asked(), [['wish', 'https://soundcloud.com/forss/flickermood', 'Never Gonna Give You Up']]);
+  assert.equal(await isOpen(), false);
+  // Not allowed to look: then by hand.
+  await clipboard(null);
+  await page.tap('.now-app:nth-child(3)');
+  await sleep(500);
+  await page.tap('.ps-paste');
+  await frames();
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.ps-field input')), true);
+});
+
+test('where the browser may look by itself, coming back is enough', async () => {
+  await phone('quiet');
+  await page.evaluate(() => {
+    window.unison.mockHome();
+    navigator.permissions.query = async () => ({ state: 'granted' });
+    document.hasFocus = () => true;
+  });
+  await frames();
+  await stayHere();
+  const old = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+  await clipboard(old);
+  await page.tap('.now-app:nth-child(3)');
+  await frames();
+  const back = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  await back();
+  await frames();
+  assert.deepEqual(await asked(), [], 'what lay there before is not what they went for');
+  await page.evaluate(v => { window.clip = v; }, VIDEO);
+  await back();
+  await frames();
+  await frames();
+  assert.deepEqual(await asked(), [['wish', VIDEO, 'Never Gonna Give You Up']]);
+  assert.equal(await isOpen(), false);
+});
+
 test('nobody ever reads master, host, hub or slave', async () => {
   const words = () => page.evaluate(() => document.body.innerText + [...document.querySelectorAll('[aria-label], [data-tip], [title]')].map(e => `${e.getAttribute('aria-label')} ${e.dataset.tip} ${e.title}`).join(' '));
   const banned = /\b(master|host|hub|slave|satellite|attach)/i;

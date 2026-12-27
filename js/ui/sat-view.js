@@ -7,6 +7,7 @@ import { createLineUp, isLiningUp, offersLineUp } from './line-up.js';
 import { createNow } from './now.js';
 import { createPlaySheet } from './play-sheet.js';
 import { createKeys, createMine } from './playing.js';
+import { rooms, wasTapped } from '../session/rooms.js';
 import { suggestName } from './platform.js';
 
 const TILT = -24 * Math.PI / 180;
@@ -41,6 +42,7 @@ export function mountSat(root, session, { goHome }) {
   let dark = read('unison.dark') === '1';
   let identified = state.identify;
   const room = spaced(state.room);
+  const known = rooms.list().find(r => r.code === state.room); // it was in there before
   const theme = document.querySelector('meta[name=theme-color]');
   const before = { theme: theme?.content, ground: document.body.style.backgroundColor };
 
@@ -213,9 +215,10 @@ export function mountSat(root, session, { goHome }) {
     view.toggleAttribute('data-dark', dark);
     // In surround the place matters most: that is what somebody carrying phones around looks for.
     setBig(role || state.name);
-    put(small, state.orphan ? '' : returning ? 'Coming back' : state.muted ? 'Muted' : role ? state.name : '');
+    put(small, state.orphan ? '' : returning ? state.silent ? `${host()} does not answer right now` : 'Coming back' : state.muted ? 'Muted' : role ? state.name : '');
     small.hidden = !small.textContent;
     put(status, state.orphan ? '' : returning ? (phase === 'syncing' ? 'Getting in time'
+      : state.silent ? 'It comes back by itself.'
       : Date.now() - away > LONG ? `Still looking for ${host()}. Is this device online?`
       : 'The music returns by itself.')
       : state.muted ? 'Tap to turn the sound on again.'
@@ -245,7 +248,9 @@ export function mountSat(root, session, { goHome }) {
 
   function drawWait() {
     const [step, head1, text, ...buttons] = {
-      searching: () => ['searching', 'Looking for the room', `Is it open on another device, with the code ${room}?`, stop('Stop')],
+      searching: () => (state.silent ? ['searching', known ? `${known.name} does not answer right now` : 'Nobody answers there', 'It keeps trying.', home()]
+        : known ? ['searching', `Looking for ${known.name}`, '', stop('Stop')]
+          : ['searching', 'Looking for the room', `Is it open on another device, with the code ${room}?`, stop('Stop')]),
       connecting: () => ['connecting', 'Found it', `Connecting to ${host()}.`, stop('Stop')],
       syncing: () => ['syncing', 'Getting in time', 'A few seconds, then it plays.', stop('Stop')],
       blocked: () => ['blocked', 'No way through', 'These two networks keep the devices apart. Join the same Wi‑Fi, or let one phone open a hotspot for all. It keeps trying meanwhile.', stop('Stop')],
@@ -253,13 +258,13 @@ export function mountSat(root, session, { goHome }) {
       kicked: () => ['over', 'Removed', 'Somebody took this device out of the room.', again(), home()],
       error: () => ['over', ...trouble(state.error), again(), home()],
     }[phase]();
-    if (wait.dataset.phase !== phase) {
-      wait.dataset.phase = phase;
+    if (wait.dataset.phase !== phase + state.silent) {
+      wait.dataset.phase = phase + state.silent;
       wait.dataset.step = step;
       acts.replaceChildren(...buttons);
       more.hidden = true;
       clearTimeout(longTimer);
-      if (phase === 'searching') {
+      if (phase === 'searching' && !state.silent) {
         longTimer = setTimeout(() => {
           put(more, 'Nothing so far. Both devices need the internet to find each other.');
           more.hidden = false;
@@ -271,7 +276,7 @@ export function mountSat(root, session, { goHome }) {
     announce(`${head1}. ${text}`);
   }
 
-  const host = () => state.hostName || 'the other device';
+  const host = () => state.hostName || known?.name || 'the other device';
 
   function trouble(error) {
     const missing = !window.isSecureContext || !window.AudioWorkletNode || !window.RTCPeerConnection;
@@ -398,7 +403,9 @@ export function mountSat(root, session, { goHome }) {
   // The name stays readable in what the controls leave free.
   function makeRoom() {
     const beside = matchMedia('(min-aspect-ratio: 13/10)').matches; // as in css/sat.css
-    const by = !sheetOpen() ? [0, 0] : beside ? [-sheet.offsetWidth / 2, 0]
+    // Where the slab is tall there is less room above it: then all of it stands a little higher.
+    const free = size.h - now.el.offsetHeight - size.h / 2 - 104;
+    const by = !sheetOpen() ? [0, face === 'play' && !beside ? Math.min(0, free) : 0] : beside ? [-sheet.offsetWidth / 2, 0]
       : [0, -Math.min(sheet.offsetHeight / 2, size.h * .28)];
     lift.style.transform = `translate(${by[0]}px, ${by[1]}px)`;
   }
@@ -503,6 +510,7 @@ export function mountSat(root, session, { goHome }) {
   });
   watch.observe(view); // measures and draws for the first time
   watch.observe(now.el);
+  if (wasTapped(state.room)) session.attach({}); // the tap on the start page was the one that counts
   document.fonts?.ready.then(() => { if (view.isConnected) measure(); });
 
   return {

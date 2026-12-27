@@ -61,6 +61,7 @@ export class Studio {
   #ctx; #toRoom; #high; #desk = null; #tries = 0; #delay = 0;
   #formats = { opus: true, pcm: false }; #bitrate = 160_000;
   #silentSince = 0; silent = false;
+  #name = '';
 
   constructor({ ctx, toRoom, high }) { this.#ctx = ctx; this.#toRoom = toRoom; this.#high = high; }
 
@@ -91,6 +92,7 @@ export class Studio {
     this.#drop();
     this.#desk = desk;
     this.source = source;
+    this.#name = '';
     this.turn = nextTurn(this.turn);
     this.silent = false;
     this.#silentSince = 0;
@@ -143,11 +145,19 @@ export class Studio {
     this.onchange?.();
   }
 
+  // Somebody who can see into the tab knows better what plays there. '' = as the source says. Gone with the source.
+  set title(text) {
+    if (!this.source || text === this.#name) return;
+    this.#name = text;
+    this.onchange?.();
+  }
+  get title() { return this.#name || this.source?.title || ''; }
+
   // For the views of this device: the real thing, with its buttons.
   describe() {
     const s = this.source;
     return s && {
-      kind: s.kind, title: s.title, surface: s.surface || null, localMuted: !!s.localMuted,
+      kind: s.kind, title: this.title, surface: s.surface || null, localMuted: !!s.localMuted,
       hasVideo: !!s.videoTrack || !!s.hasVideo, controls: s.controls || null,
     };
   }
@@ -156,7 +166,7 @@ export class Studio {
   offer() {
     const s = this.source, c = s?.controls;
     return s && {
-      n: this.turn, kind: s.kind, title: s.title, silent: this.silent,
+      n: this.turn, kind: s.kind, title: this.title, silent: this.silent,
       controls: c ? {
         paused: c.paused, position: Math.round(c.position || 0), duration: Math.round(c.duration || 0),
         index: c.index ?? 0, count: c.count ?? 1, preview: !!c.preview,

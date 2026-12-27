@@ -23,7 +23,7 @@
 /* What plays lies at the bottom, above everything but the sheet and the flash. */
 .sat .now { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; transition: opacity .6s, filter .6s; }
 /* Nobody plays: only words and a button on the dark screen. The note may reach behind them where it does not touch them. */
-@media (min-height: 760px) { .sat .now[data-who=none] .now-wash:only-of-type { background: none !important; } }
+@media (min-height: 760px) { .sat .now[data-who=none]:not(.home) .now-wash:only-of-type { background: none !important; } }
 .sat[data-dim] .now { filter: brightness(.5); }
 .sat[data-returning] .now { opacity: 0; pointer-events: none; } /* until it is clear that somebody has to carry on */
 .sat[data-dark]:not([data-open]) .now { opacity: 0; pointer-events: none; }

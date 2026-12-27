@@ -3,6 +3,7 @@
 // under the thumb on a phone (css/play.css). When somebody takes over, the new colour sweeps in, on all devices at once.
 import { deviceShape, h, hide, icon, put } from './bits.js';
 import { createKeys, thisDevice, whoPlays } from './playing.js';
+import { SERVICES, mark } from './services.js';
 
 const TILT = 24;          // degrees, as the notes lie
 const SWEEP = 620;        // ms
@@ -25,6 +26,12 @@ export function createNow({ session, sheet, mine, more = [] }) {
   const tab = h('button', { class: 'now-go', type: 'button', onclick: () => sheet.tab() }, icon('tab', 26), 'Play a tab');
   const find = h('button', { class: 'now-find', type: 'button', onclick: () => sheet.search() }, icon('search', 24), 'Search a song');
   const carry = h('button', { class: 'now-go', type: 'button', hidden: true, onclick: () => session.carryOn() }, 'Carry on from here');
+  // In a room that is always there: the services by name. Spotify is told in its own app where to play; from the others comes
+  // a link, so "Paste" waits behind their app.
+  const service = (id, act) => h('a', { class: 'now-app', href: SERVICES[id].app, target: '_blank', rel: 'noopener', onclick: act }, mark(id, 30), SERVICES[id].name);
+  const spotify = service('spotify');
+  const apps = h('div', { class: 'now-apps', hidden: true }, spotify, service('soundcloud', () => sheet.paste('soundcloud')), service('youtube', () => sheet.paste('youtube')));
+  const how = h('p', { class: 'now-how', hidden: true });
   const small = (label, act, name = 'now-plain') => h('button', { class: name, type: 'button', onclick: act }, label);
   const stop = small('Stop', () => session.stopSource(), 'now-more');
   const again = small('Play mine again', () => sheet.run(() => mine.again()), 'now-more');
@@ -37,6 +44,7 @@ export function createNow({ session, sheet, mine, more = [] }) {
   const el = h('section', { class: 'now', 'aria-label': 'What plays' },
     h('div', { class: 'now-words', 'aria-live': 'polite' }, title, h('p', { class: 'now-from' }, shape, from)),
     keys.el,
+    apps, how,
     h('div', { class: 'now-do' }, tab, find, carry),
     h('div', { class: 'now-quiet' }, again, stop, whole, more, other, files, radio),
     canvas);
@@ -60,11 +68,11 @@ export function createNow({ session, sheet, mine, more = [] }) {
   function draw(state, taken) {
     const who = whoPlays(state);
     const { playing, source, orphan } = state, { waiting } = sheet;
-    const canTab = state.can.tab && state.can.tabMute;
+    const canTab = state.can.tab && state.can.tabMute, isHome = state.home && !canTab;
     const mute = state.phase === 'paused' && source && !playing?.controls;
     // Spotify without a login gives 30 seconds of each song. Only a tab with one's own account has all of it.
     const isPreview = !!(playing?.controls?.preview || source?.controls?.preview);
-    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on].join('|');
+    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on, isHome, state.offers?.spotify].join('|');
     keys.draw(state);
     if (key === seen.key) return;
     seen.key = key;
@@ -90,9 +98,14 @@ export function createNow({ session, sheet, mine, more = [] }) {
     hide(stop, !source);
     hide(again, !taken || orphan);
     hide(whole, !isPreview || !canTab);
-    hide(other, orphan || !canTab);
-    hide(files, orphan || canTab);
-    hide(radio, orphan || canTab);
+    hide(other, orphan || !(canTab || isHome));
+    hide(files, orphan || canTab || isHome);
+    hide(radio, orphan || canTab || isHome);
+    hide(apps, !isHome);
+    hide(spotify, !state.offers?.spotify);
+    hide(how, !isHome || !state.offers?.spotify);
+    put(how, `In Spotify, pick “${state.offers?.spotify}”.`);
+    el.classList.toggle('home', !!isHome);
   }
 
   // The sound of the room from bass to treble, cut out of the lower edge of the slab.

@@ -37,7 +37,7 @@ async function open(query, width = 1440, height = 900) {
 }
 
 const press = async words => {
-  await page.evaluate(w => [...document.querySelectorAll('.hv button')].find(b => b.checkVisibility() && b.textContent.trim() === w).click(), words);
+  await page.evaluate(w => [...document.querySelectorAll('.hv button, .hm button')].find(b => b.checkVisibility() && b.textContent.trim() === w).click(), words);
   await frames();
 };
 const show = async name => { await page.evaluate(n => import('/dev/lab/strip-states.js').then(m => m[n]()), name); await frames(); };
@@ -75,8 +75,40 @@ test('home: a phone types the code or opens a room, and both fit on the first sc
     assert.ok(low <= h, `${w}x${h}: ends at ${low}`);
   }
   await open('&home', 390, 844);
-  await page.click('.hm-go');
+  await press('Open a room');
   await page.waitForSelector('.hv');
+});
+
+test('start page: a room one was in comes first and large, and can be forgotten', async () => {
+  const known = async list => {
+    await open('&home', 390, 844);
+    await page.evaluate(l => { localStorage['unison.rooms'] = JSON.stringify(l.map(r => ({ at: Date.now(), ...r }))); }, list);
+    await page.reload();
+    await page.waitForSelector('.hm');
+    await sleep(200);
+  };
+  const names = () => page.$$eval('.hm-room > :first-child', all => all.map(e => e.textContent));
+  await known([{ code: 'P4RTY9', name: 'MacBook' }, { code: 'K7MX2P', name: 'Home', home: true, at: 5 }, { code: 'AAAAAA', name: 'Last week', at: 5 }]);
+  assert.deepEqual(await names(), ['Home', 'MacBook'], 'the one that is always there first and for good, others for a day');
+  const [big, small] = await page.$$eval('.hm-room', all => all.map(e => e.getBoundingClientRect().height));
+  assert.ok(big > 1.5 * small);
+  assert.equal(await shown('.hm-code'), false);
+  await press('Type a code');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.hm-code input')), true);
+  await page.click('.hm-room:nth-child(2) .hm-forget');
+  assert.deepEqual(await names(), ['Home']);
+  await page.click('.hm-room .hm-forget');
+  assert.equal(await shown('.hm h1'), true, 'as on the first day');
+  assert.equal(await page.evaluate(() => localStorage['unison.rooms']), '[]');
+  // A computer that knows a room is asked, too.
+  await known([{ code: 'K7MX2P', name: 'Home', home: true }]);
+  await asPhone(false);
+  await page.reload();
+  await page.waitForSelector('.hm-room');
+  await page.click('.hm-room button');
+  await page.waitForFunction(() => location.hash === '#K7MX2P');
+  await page.waitForFunction(() => window.unison && window.unison.state.phase !== 'ready', { timeout: 5000 }); // no second tap
+  await page.evaluate(() => localStorage.clear());
 });
 
 test('a computer: the room is open at once, and joining another one is a small thing', async () => {

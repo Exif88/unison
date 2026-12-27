@@ -67,6 +67,12 @@ const both = {
   trouble: win => { nothing(win); set(win, { error: { code: 'no-audio', message: '' } }); },
   long: win => { calm(win); win.unison.mockTakeover(others(win)[0].id, { title: 'Khruangbin – Evan Finds the Third Room (Official Video) – YouTube', kind: 'tab', controls: null }); },
   preview: win => { calm(win); const c = { paused: false, position: 9000, duration: 30_000, index: 0, count: 1, preview: true }; const source = { kind: 'stage', title: 'Mr. Brightside', controls: c }; if (page === 'host') return void set(win, { stage: 'open', source, playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); set(win, { playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); },
+  home: win => { calm(win); win.unison.mockHome(); },
+  homespotify: win => { calm(win); win.unison.mockHome({ playing: 'Golden Brown, The Stranglers' }); },
+  homeback: async win => { calm(win); win.unison.mockHome(); await wait(200); const a = [...win.document.querySelectorAll('.now-app')][1]; a.addEventListener('click', e => e.preventDefault(), { capture: true }); a.click(); },
+  homemore: async win => { calm(win); win.unison.mockHome(); await wait(200); press(win, 'More'); },
+  homemute: win => { win.unison.mockHome({ playing: 'Golden Brown, The Stranglers' }); set(win, { muted: true }); },
+  homegone: async win => { calm(win); win.unison.mockHome(); await wait(100); win.unison.mockOrphan(); },
   asked: win => { other(win); set(win, { asked: { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', by: others(win).at(-1).name, title: 'Golden Brown' } }); },
   orphan: win => { calm(win); win.unison.mockOrphan(); },
   lining: win => { other(win); line(win, { step: 'listening', done: 6000, total: 15000 }); },
@@ -109,7 +115,7 @@ const only = {
     delay: ['', win => { win.unison.setDelay('manual', 420); press(win, 'Sound'); press(win, 'Delay'); }],
     offline: ['', win => set(win, { signal: { up: 0, total: 3 } })],
   },
-  home: { home: [''] },
+  home: { home: [''], knows: [''], two: [''], first: [''] },
 }[page];
 const STATES = { ...(page === 'home' ? {} : Object.fromEntries(Object.entries(both).map(([k, fn]) => [k, ['playing', fn]]))), ...only };
 
@@ -118,6 +124,11 @@ for (const name of q.get('only')?.split(',') || Object.keys(STATES)) {
   const fig = document.createElement('figure');
   fig.innerHTML = `${name}<div style="width:${w * zoom}px;height:${h * zoom}px"><iframe width="${w}" height="${h}" style="transform:scale(${zoom})" allow="clipboard-read"></iframe></div>`;
   const frame = fig.querySelector('iframe');
+  // What this device remembers: the pages here share one memory, so each start page is loaded with its own.
+  if (page === 'home') {
+    const at = Date.now(), all = [{ code: 'K7MX2P', name: 'Home', home: true, at }, { code: 'P4RTY9', name: 'Mia’s MacBook', home: false, at }];
+    localStorage['unison.rooms'] = JSON.stringify(name === 'two' ? all : name === 'knows' ? all.slice(0, 1) : []);
+  }
   frame.src = page === 'sat' ? `/index.html?mock&phase=${phase}#K7MX2P` : page === 'home' ? '/index.html?mock&home' : `/index.html?mock&devices=${q.get('devices') || 5}`;
   frame.onload = async () => {
     const win = frame.contentWindow;

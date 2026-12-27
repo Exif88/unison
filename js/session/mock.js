@@ -30,6 +30,9 @@
 //             only { id, self, name, kind, color, colorId, state, stage }
 //             stage: 'none' (it could not) | 'closed' | 'open'
 //   hub       boolean: this device holds the room together (always true on the host session)
+//   home      boolean: whoever holds the room is always there, its code stays for good (see WHO IS ALWAYS THERE)
+//   offers    null | { spotify: 'Web Player (Chrome)' }   what the device that holds the room plays when somebody starts it in the
+//             service's own app: name of the service → name of that device over there
 //   finds     boolean: some device in the room has a key to search YouTube (finding.js), so nearly every song can be found
 //   lineup    null | { step: 'listening'|'moving'|'checking'|'done'|'failed', done, total, spreadMs, beforeMs, why }
 //             the microphone of this device hears the music and lines everybody up, about 15 s, while the music goes on; one
@@ -81,6 +84,9 @@
 //   tune()                cancelTuning()      dismissTuning()      // with clicks, for when nothing plays. message 'alone' with
 //                         fewer than two devices that can be heard
 //   newRoom()
+//   setOffers(offers)                        // see offers. null = nothing. Everybody in the room learns it at once
+//   setTitle(text)                           // for the source this device plays now: what a tab plays only somebody who sees into
+//                                            // it can know. '' = as before. A new source begins without it
 //
 // SATELLITE state, besides
 //   phase     'ready' (tap to attach) | 'searching' | 'connecting' | 'syncing' | 'playing' (also when it is this device's own
@@ -103,6 +109,8 @@
 //   orphan    boolean: the room has nobody any more who holds it together. Only together with phase 'lost', about 5 seconds after
 //             that. Never when it is only this device that is cut off. False again by itself when somebody else carries on or
 //             the device comes back. True also after a reload of a page that was in the room before
+//   silent    boolean: nobody answers in this room, for about 5 seconds, though the way to the meeting points works. Also in a
+//             room this device was never in, and in one with `home`, where nobody else can carry on (orphan stays false)
 //   carryOn() // call from a tap ("Carry on from here"): this device holds the room together from then on, under the same
 //             code; places, names, colours, trims, layout and delay are kept. The others find it by themselves within about a
 //             second. What a satellite plays goes on. When two tap, the first one wins and the other one simply joins
@@ -110,6 +118,11 @@
 // actions. Those who were there before are in devices as 'away' until they are back. A device that comes back later joins like
 // any other: its host page turns into the satellite page (app.js: session.onmoved), attached at once or with phase 'ready' when
 // the browser wants a tap first.
+//
+// WHO IS ALWAYS THERE. A computer that nobody looks at opens the page with ?host&home. Its room is kept in localStorage (not in the
+// tab), so the code, the places and the name are the same after every restart. localStorage['unison.room'] = '"……"' before the page is
+// opened gives it a code (one that stands nowhere in here: whoever knows it can come in), setName('Home') its name. Every device remembers the rooms it was in, on that device only
+// (js/session/rooms.js): the ones with `home` for good, others for a day, three at most.
 import { COLORS } from '../config.js';
 import { roleForPosition } from '../audio/mix.js';
 
@@ -269,7 +282,7 @@ export function mockHostSession({ devices = 5, live = true } = {}) {
   const all = Array.from({ length: Math.min(devices, people.length) }, (_, i) => make(i));
   const s = store({
     phase: live ? 'live' : 'idle', room: 'K7MX2P', link: 'https://exif88.github.io/unison/#K7MX2P', hub: true,
-    signal: { up: 2, total: 3 }, source: live ? source : null, playing: live ? tabOf(all[0]) : null, wish: null, asked: null, stage: 'closed', level: 0.4,
+    signal: { up: 2, total: 3 }, source: live ? source : null, playing: live ? tabOf(all[0]) : null, wish: null, asked: null, stage: 'closed', level: 0.4, home: false, offers: null,
     delay: { mode: 'auto', ms: 350, needMs: 62 }, layout: 'party', devices: all,
     tuning: null, lineup: null, error: null, can,
   });
@@ -320,7 +333,7 @@ export function mockSatSession({ room = 'K7MX2P', phase = 'ready', kind = 'phone
     phase, room, name: 'Mia’s iPhone', kind, color: COLORS[1].hex, colorId: COLORS[1].id, hostName: 'Notebook', hub: false,
     role: 'all', layout: 'party', gain: 0.8, muted: false, trim: 0, delay: 350, inSync: phase === 'playing',
     errorMs: 0.4, rtt: 4.1, bufferMs: 290, outLatencyMs: 22, needMs: 51, lost: 0, codec: 'opus', path: 'direct',
-    others: 4, identify: 0, dataMB: 0, error: null, tuned: false, lineup: null, orphan: false,
+    others: 4, identify: 0, dataMB: 0, error: null, tuned: false, lineup: null, orphan: false, silent: false, home: false, offers: null,
     devices: attached ? devices : devices.slice(0, 1), playing: phase === 'playing' ? tabOf(devices[1]) : null, source: null, wish: null, asked: null, stage: 'closed',
     can: { tab: here, tabMute: here, mic: true, stage: here },
   });
@@ -334,12 +347,17 @@ export function mockSatSession({ room = 'K7MX2P', phase = 'ready', kind = 'phone
       }
     },
     // Only here: the device that holds the room together is gone.
+    // Only here: the room of a device that is always there.
+    mockHome({ playing = null } = {}) {
+      const devices = s.state.devices.map((d, i) => (i === 1 ? { ...d, name: 'Home', kind: 'desktop', stage: 'open' } : d));
+      s.set({ home: true, offers: { spotify: 'Web Player (Chrome)' }, hostName: 'Home', devices, phase: playing ? 'playing' : 'quiet', inSync: !!playing, playing: playing && { ...tabOf(devices[1]), title: playing } });
+    },
     mockOrphan() {
-      s.set({ phase: 'lost', orphan: true, inSync: false, source: null, playing: null, wish: null, devices: s.state.devices.map(d => d.self ? d : { ...d, state: 'away' }) });
+      s.set({ phase: 'lost', orphan: !s.state.home, silent: true, inSync: false, source: null, playing: null, wish: null, devices: s.state.devices.map(d => d.self ? d : { ...d, state: 'away' }) });
     },
     async carryOn() {
       if (!s.state.orphan) return;
-      s.set({ phase: 'quiet', orphan: false, hub: true, hostName: s.state.name });
+      s.set({ phase: 'quiet', orphan: false, silent: false, hub: true, hostName: s.state.name });
       await wait(900);
       s.set({ devices: s.state.devices.map((d, i) => i > 1 ? { ...d, state: 'ok' } : d) }); // the first one stays away
     },

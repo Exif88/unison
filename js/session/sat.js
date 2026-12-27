@@ -11,6 +11,7 @@ import { abilities, buildEngine } from './engine.js';
 import { FAR, Rate } from './rate.js';
 import { createFinding } from './finding.js';
 import { share } from './holder.js';
+import { rooms, takeContext } from './rooms.js';
 import { createHostSession } from './host.js';
 import { createLineUp } from './lineup.js';
 import { RoomClock } from './roomclock.js';
@@ -51,7 +52,8 @@ export function createSatSession({ room }) {
     phase: 'ready', room, name: saved.name || suggestName(), kind, color: '#E9E6DF', colorId: 'chalk', hub: false,
     hostName: '', role: 'all', layout: 'party', gain: saved.gain ?? 1, muted: false, trim: saved.trim || 0, delay: 350,
     inSync: false, errorMs: 0, rtt: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0, codec: 'opus', path: 'direct',
-    others: 0, identify: 0, dataMB: 0, error: null, lineup: null, playing: null, source: null, wish: null, asked: null, stage: 'closed', devices: [], can, orphan: false, finds: false,
+    others: 0, identify: 0, dataMB: 0, error: null, lineup: null, playing: null, source: null, wish: null, asked: null, stage: 'closed', devices: [], can, orphan: false, silent: false, finds: false,
+    home: !!rooms.list().find(r => r.code === room)?.home, offers: null,
     tuned: saved.tunedIn === room, // how late a speaker is stays the same, but against whom was measured only there
   });
   const levels = createLevels();
@@ -102,7 +104,7 @@ export function createSatSession({ room }) {
 
   async function build() {
     // At the sound card's own rate: its time stamps are cleaner then, and the player converts anyway.
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    const ctx = takeContext(room) || new AudioContext({ latencyHint: 'interactive' });
     playThroughSilentSwitch(ctx);
     await unlockAudio(ctx);
     const clock = new RoomClock({ send: sendPing });
@@ -208,7 +210,7 @@ export function createSatSession({ room }) {
       clearInterval(askTimer);
       askTimer = 0;
       lastHolder = '';
-      store.set({ orphan: false });
+      store.set({ orphan: false, silent: false });
       return;
     }
     if (askTimer) return;
@@ -217,11 +219,12 @@ export function createSatSession({ room }) {
     askTimer = setInterval(() => {
       const t = now();
       if (!signalUp) alone = t;
-      const orphan = !!kept && t - alone > ORPHAN_MS;
-      if (t - askedAt > ASK_MS[orphan ? 1 : 0] - 100) ask();
-      if (orphan === store.state.orphan) return;
+      const silent = t - alone > ORPHAN_MS;
+      const orphan = silent && !!kept && !store.state.home; // a room that is always there comes back by itself
+      if (t - askedAt > ASK_MS[silent ? 1 : 0] - 100) ask();
+      if (silent === store.state.silent && orphan === store.state.orphan) return;
       // A page that was loaded again has not seen anybody yet: say what it is looking for.
-      store.set({ orphan, ...(orphan && !store.state.hostName ? { hostName: kept.hostName } : {}) });
+      store.set({ silent, orphan, ...(orphan && !store.state.hostName ? { hostName: kept.hostName } : {}) });
       judge();
     }, 500);
     ask();
@@ -230,7 +233,7 @@ export function createSatSession({ room }) {
   function hearHolder(m) {
     if (m.t !== 'hub' || host || linkState === 'open' || !link) return;
     alone = now();
-    if (store.state.orphan) { store.set({ orphan: false }); judge(); }
+    if (store.state.silent) { store.set({ orphan: false, silent: false }); judge(); }
     const holder = m.page + m.term;
     if (holder !== lastHolder) { lastHolder = holder; link.hurry(); } // somebody new: do not wait for the next turn
   }
@@ -284,7 +287,7 @@ export function createSatSession({ room }) {
       name: me.name, color: me.color, colorId: me.colorId, role: me.role, gain: me.gain, muted: me.muted, trim: me.trim, tuned: me.tuned,
       errorMs: round(me.errorMs), bufferMs: round(me.bufferMs), outLatencyMs: round(me.outLatencyMs), needMs: round(me.needMs), lost: me.lost,
       rtt: 0, codec: me.codec, path: me.path, others: rest.filter(d => d.state !== 'away').length, delay: h.delay.ms, layout: h.layout,
-      playing: h.playing, source: h.source, wish: h.wish, asked: h.asked, stage: h.stage, error: h.error, lineup: h.lineup, finds: h.finds,
+      playing: h.playing, source: h.source, wish: h.wish, asked: h.asked, stage: h.stage, error: h.error, lineup: h.lineup, finds: h.finds, home: false, offers: null,
     });
     if (name !== me.name || gain !== me.gain || trim !== me.trim || tuned !== me.tuned) save();
     const small = h.devices.map(({ id, self, name, kind, color, colorId, state, stage }) => ({ id, self, name, kind, color, colorId, state, stage }));
@@ -403,7 +406,7 @@ export function createSatSession({ room }) {
     const { player, mixNode, studio } = engine;
     if (m.t === 'set') {
       const p = {};
-      for (const k of ['name', 'color', 'colorId', 'hostName', 'codec', 'layout', 'role', 'others', 'gain', 'muted', 'trim', 'tuned', 'wish', 'asked']) {
+      for (const k of ['name', 'color', 'colorId', 'hostName', 'codec', 'layout', 'role', 'others', 'gain', 'muted', 'trim', 'tuned', 'wish', 'asked', 'home', 'offers']) {
         if (m[k] !== undefined) p[k] = m[k];
       }
       if (m.start !== undefined) start = m.start;
@@ -424,7 +427,10 @@ export function createSatSession({ room }) {
       if (m.rate) roomRate = m.rate;
       store.set(p);
       if (m.devices) { list = m.devices; showDevices(); keepRoom({ devices: list }); }
-      if (p.hostName) keepRoom({ hostName: p.hostName });
+      if (p.hostName) {
+        keepRoom({ hostName: p.hostName });
+        rooms.note({ code: room, name: p.hostName, home: store.state.home });
+      }
       if (m.playing !== undefined) heardBy = m.playing;
       if (m.playing !== undefined || 'name' in p || 'color' in p) showPlaying();
       if ('trim' in p || 'gain' in p || 'name' in p) save();
@@ -462,7 +468,7 @@ export function createSatSession({ room }) {
     engine = signal = link = awake = stopReturn = heardBy = null;
     linkState = 'closed'; live = hush = false; stats = {}; list = []; hostVersion = 0;
     watchOver();
-    store.set({ hub: false, source: null, playing: null, wish: null, asked: null });
+    store.set({ hub: false, source: null, playing: null, wish: null, asked: null, offers: null });
     showDevices();
     judge();
   }

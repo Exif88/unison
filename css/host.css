@@ -49,6 +49,26 @@
 .hm-go { min-height: 60px; width: 100%; font-size: var(--s-lead); }
 .hm-field { position: relative; }
 .hm-note { position: absolute; top: calc(100% + 8px); left: 0; right: 0; color: var(--text); }
+.hm-ways [hidden], .hm-rooms:empty { display: none; }
+/* A room one was in before stands where the sentence about it all stood. */
+.knows h1, .knows .hm-foot { display: none; }
+.hm.knows { grid-template-rows: auto 1fr auto; }
+.hm-rooms { align-self: end; display: grid; gap: 10px; width: min(100%, 560px); margin-bottom: 26px; }
+.hm-room { position: relative; }
+.hm-room > :first-child {
+  width: 100%; min-height: 72px; padding: 0 64px 4px 24px; border: 0; border-radius: 22px; background: rgb(44 48 53 / .92); color: var(--text); text-align: left;
+  font-size: 28px; font-weight: 680; letter-spacing: -.035em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: transform .15s var(--ease), background .15s;
+}
+.hm-room.home > :first-child { min-height: clamp(128px, 19vh, 190px); border-radius: 32px; background: var(--text); color: var(--bg); font-size: clamp(64px, 11vh, 112px); font-weight: 750; letter-spacing: -.06em; }
+.hm-room > :first-child:hover { background: var(--line-strong); }
+.hm-room.home > :first-child:hover { background: #fff; }
+.hm-room > :first-child:active { transform: scale(.985); }
+.hm-forget { position: absolute; right: 12px; top: 50%; display: grid; place-items: center; width: 48px; height: 48px; margin-top: -24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); }
+.home .hm-forget { top: 12px; margin: 0; color: rgb(14 15 17 / .6); }
+.hm-forget:hover { background: rgb(128 128 128 / .22); }
+.knows .hm-ways { width: min(100%, 560px); grid-template-columns: 1fr 1fr; gap: 10px; }
+.knows .hm-join { grid-column: 1 / -1; }
+.knows .hm-go { min-height: 56px; background: rgb(14 15 17 / .7); font-size: 17px; }
 .hm-foot { margin-top: clamp(38px, 5vh, 52px); color: var(--text-2); }
 
 .hm-code { position: relative; display: block; cursor: text; }
@@ -98,6 +118,9 @@
   .hm h1 { align-self: end; font-size: clamp(38px, 11.4vw, 60px); padding: var(--sky) 0 28px; max-width: 9em; }
   .hm-ways { grid-template-columns: minmax(0, 420px); gap: 26px; }
   .hm-way { gap: 12px; }
+  .hm.knows { --sky: max(150px, 100dvh - 380px); }
+  .knows .hm-ways { gap: 10px; }
+  .hm-rooms { margin-bottom: 14px; }
   .hm-scene { height: calc(var(--sky) + 60px); bottom: auto; --u: min(1.9vw, (var(--sky) + 60px) / 46); }
   .hm-dev:nth-child(1) { --x: 90%; --y: 60%; --r: 14deg; }
   .hm-dev:nth-child(2) { --x: 33%; --y: 62%; --r: -16deg; }
