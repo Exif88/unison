@@ -21,7 +21,6 @@ const shown = sel => page.$eval(sel, e => e.checkVisibility());
 
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
 let ownAgent;
-// The start page exists only on phones and tablets; a computer never sees it.
 async function asPhone(is) {
   ownAgent ||= await l.browser.userAgent();
   await page.setUserAgent(is ? { userAgent: PHONE } : { userAgent: ownAgent });
@@ -67,16 +66,39 @@ test('home: a pasted link works, a letter no code has is explained', async () =>
   await page.waitForFunction(() => location.hash === '#P4RTY9', { timeout: 3000 });
 });
 
-test('home: a phone types the code or opens a room, and both fit on the first screen', async () => {
-  for (const [w, h] of [[820, 1180], [390, 844], [390, 664], [360, 640]]) {
+test('home: open a room or type a code, and both fit on the first screen, lying and standing', async () => {
+  for (const [w, h] of [[1920, 1080], [1440, 931], [1024, 700], [844, 390], [820, 1180], [390, 844], [390, 664], [360, 640]]) {
     await open('&home', w, h);
-    assert.match(await text('.hm-way:first-child'), /code/);
-    const low = await page.$eval('.hm-foot', e => e.getBoundingClientRect().bottom);
-    assert.ok(low <= h, `${w}x${h}: ends at ${low}`);
+    await page.waitForSelector(w > h ? '.hm.wide .tw .screen' : '.hm.tall .tp .screen');
+    const at = await page.evaluate(() => ['.hm h1', '.hm-go', '.hm-ask', '.hm-cells', '.hm-foot'].map(s => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { s, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    }));
+    for (const r of at) assert.ok(r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h, `${w}x${h}: ${JSON.stringify(r)}`);
+    for (const a of at) for (const b of at) {
+      const apart = a === b || a.right <= b.left || b.right <= a.left || a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
+      assert.ok(apart, `${w}x${h}: ${a.s} lies on ${b.s}`);
+    }
   }
   await open('&home', 390, 844);
   await press('Open a room');
   await page.waitForSelector('.hv');
+});
+
+test('home: every letter of a code puts one device on, and turning the window changes the picture', async () => {
+  await open('&home', 1440, 931);
+  await page.waitForSelector('.tw .screen');
+  const dark = () => page.$$eval('.tw .dev.dark', all => all.length);
+  assert.equal(await dark(), 0, 'nobody types: all are on');
+  await page.click('.hm-code');
+  await page.keyboard.type('k7');
+  assert.equal(await dark(), 4, 'two of six are on'); // the notebook has two parts, and is on
+  assert.equal(await page.$$eval('.hm-cells .on', all => all.length), 2);
+  await page.setViewport({ width: 390, height: 844 });
+  await page.waitForSelector('.tp .screen');
+  assert.equal(await page.$('.tw'), null);
+  assert.equal(await text('.hm-cells'), 'K7', 'what was typed stays');
+  await page.evaluate(() => { const input = document.querySelector('.hm-code input'); input.value = ''; input.dispatchEvent(new Event('input')); });
 });
 
 test('start page: a room one was in comes first and large, and can be forgotten', async () => {
@@ -111,11 +133,13 @@ test('start page: a room one was in comes first and large, and can be forgotten'
   await page.evaluate(() => localStorage.clear());
 });
 
-test('a computer: the room is open at once, and joining another one is a small thing', async () => {
+test('a computer has the start page, too, and joining another room from its own is a small thing', async () => {
   await asPhone(false);
   await page.setViewport({ width: 1440, height: 900 });
   await page.goto('about:blank');
   await page.goto(`${l.url}/index.html?mock&home&idle&devices=1`); // the way app.js goes without a code
+  await page.waitForSelector('.hm');
+  await press('Open a room');
   await page.waitForSelector('.hv');
   await frames();
   assert.equal(await page.$('.hm'), null);

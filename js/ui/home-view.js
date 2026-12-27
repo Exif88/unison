@@ -1,23 +1,11 @@
-// The first page. A device that was in a room before gets that room by name, large, and one tap brings it back in. A phone that
-// comes without a code can type the one that stands on the computer, or open a room here. A computer that knows no room has
-// nothing to choose: its own is open at once.
-import { CODE_LENGTH, COLORS, cleanCode, isCode } from '../config.js';
+// The first page: devices lying on a dark table, one sentence, two ways in. A device that was in a room before gets that room by
+// name, large, where the sentence stands otherwise, and one tap brings it back in.
+import { CODE_LENGTH, cleanCode, isCode } from '../config.js';
 import { joinByTap, rooms } from '../session/rooms.js';
-import { h, icon } from './bits.js';
-import { deviceKind } from './platform.js';
+import { MARK, h, icon } from './bits.js';
 
-// The devices lying around in the dark. They start out of step and fall into unison: that is the whole idea.
-const DEVICES = [
-  { kind: 'tablet', color: 'sky', phase: .62 },
-  { kind: 'phone', color: 'coral', phase: .3 },
-  { kind: 'phone', color: 'lime', phase: .84 },
-  { kind: 'laptop', color: 'chalk', phase: 0 },
-  { kind: 'phone', color: 'pink', phase: .47 },
-  { kind: 'phone', color: 'violet', phase: .15 },
-];
-const PERIOD = 2600;      // one breath, ms
-const APART = 900;        // out of step for this long
-const TOGETHER = 3400;    // and then this long to find each other
+// A wide window lays the table out beside the words, anything else above them.
+const WIDE = '(min-width: 700px) and (min-aspect-ratio: 11/10)';
 
 // Accepts a code, a code with spaces, or the whole link somebody sent.
 export function codeFrom(text) {
@@ -25,8 +13,9 @@ export function codeFrom(text) {
   return cleanCode(hash >= 0 ? text.slice(hash + 1) : text);
 }
 
-// Six places for a code. join(code) is called as soon as it is complete.
-export function codeField(join) {
+// Six places for a code. join(code) is called when it is complete, after a blink, so the last character is seen before the page
+// changes. changed(n) = so many characters stand there now.
+export function codeField(join, { changed, blink = 180 } = {}) {
   const cells = Array.from({ length: CODE_LENGTH }, () => h('span'));
   const note = h('p', { class: 'hm-note', id: 'hm-note', 'aria-live': 'polite' });
   let joining = 0;
@@ -40,17 +29,19 @@ export function codeField(join) {
       input.value = code;
       cells.forEach((cell, i) => {
         cell.textContent = code[i] || '';
+        cell.classList.toggle('on', i < code.length);
         cell.classList.toggle('next', i === code.length);
       });
       const typo = !raw.includes('#') && /[01ILO]/i.test(raw);
       note.textContent = typo ? 'Codes never contain 0, 1, I, L or O.' : '';
-      // A blink, so the last character is seen before the page changes.
-      if (isCode(code)) joining = setTimeout(join, 180, code);
+      changed?.(code.length);
+      if (isCode(code)) joining = setTimeout(join, blink, code);
     },
   });
   cells[0].classList.add('next');
   return {
     el: h('div', { class: 'hm-field' }, h('label', { class: 'hm-code' }, input, h('span', { class: 'hm-cells', 'aria-hidden': 'true' }, cells)), note),
+    input,
     focus: () => input.focus(),
     stop: () => clearTimeout(joining),
   };
@@ -58,23 +49,29 @@ export function codeField(join) {
 
 export function mountHome(root, { host, join }) {
   const known = rooms.list();
-  if (!known.length && ['laptop', 'desktop'].includes(deviceKind())) {
-    host();
-    return { destroy() {} };
-  }
-  const lit = DEVICES.map(d => {
-    const el = h('div', { class: `hm-dev hm-${d.kind}`, style: `--device:${COLORS.find(c => c.id === d.color).hex}` },
-      h('div', { class: 'hm-halo' }), h('div', { class: 'hm-body' }, h('div', { class: 'hm-screen' })));
-    return { el, halo: el.children[0], screen: el.querySelector('.hm-screen'), phase: d.phase };
-  });
+  let scene = null;
+  let length = 0;
 
-  const code = codeField(join);
-  const enter = h('section', { class: 'hm-way hm-join' }, known.length ? null : h('h2', {}, 'Type the code of the room'), code.el);
-  const type = h('button', { class: 'btn hm-go', type: 'button', onclick() { type.hidden = true; enter.hidden = false; code.focus(); } }, 'Type a code');
-  const open = h('button', { class: 'btn hm-go', type: 'button', onclick: () => host() }, 'Open a room');
+  // ---------------------------------------------------------------- the two ways in
+  const code = codeField(join, {
+    blink: 620, // long enough to see all of them light up together
+    changed(n) {
+      length = n;
+      scene?.typed(n);
+      if (n === CODE_LENGTH) setTimeout(() => { if (length === CODE_LENGTH) scene?.joined(); }, 140);
+    },
+  });
+  code.input.id = 'hm-code';
+  const enter = h('section', { class: 'hm-join' }, h('label', { class: 'hm-ask', for: 'hm-code' }, 'Join one with its code'), code.el);
+  const open = h('button', { class: 'hm-go', type: 'button', onclick() { scene?.opened(); host(); } }, 'Open a room');
+  const near = () => scene?.near(open.matches(':hover, :focus-visible'));
+  for (const type of ['pointerenter', 'pointerleave', 'focus', 'blur']) open.addEventListener(type, near);
+  const ask = () => { type.hidden = true; enter.hidden = false; view.classList.add('asks'); };
+  const type = h('button', { class: 'hm-go hm-type', type: 'button', onclick() { ask(); code.focus(); } }, 'Type a code');
   type.hidden = !known.length;
   enter.hidden = !!known.length;
 
+  // ---------------------------------------------------------------- the rooms this device knows
   const list = h('div', { class: 'hm-rooms' }, known.map(({ code: room, name, home }) => {
     const row = h('div', { class: `hm-room ${home ? 'home' : ''}` },
       h('button', { type: 'button', onclick() { joinByTap(room); join(room); } }, name),
@@ -83,40 +80,47 @@ export function mountHome(root, { host, join }) {
         onclick() {
           rooms.forget(room);
           row.remove();
-          if (!list.childElementCount) { view.classList.remove('knows'); type.hidden = true; enter.hidden = false; }
+          if (!list.childElementCount) { view.classList.remove('knows'); ask(); }
         },
       }, icon('close', 22)));
     return row;
   }));
 
-  const view = h('main', { class: `hm ${known.length ? 'knows' : ''}` },
-    h('div', { class: 'hm-scene', 'aria-hidden': 'true' }, lit.map(d => d.el)),
-    h('p', { class: 'hm-mark' }, 'Unison'),
-    h('h1', {}, 'Every phone around you, one big speaker.'),
-    list, h('div', { class: 'hm-ways' }, enter, type, open),
+  const line = text => [h('span', {}, text), ' '];
+  const words = h('div', { class: 'hm-words' },
+    h('h1', {}, line('Every phone'), line('around you,'), line('one big'), h('span', {}, 'speaker.')),
+    list, h('div', { class: 'hm-ways' }, open, type, enter),
     h('p', { class: 'hm-foot' }, 'Free, no app, no account.'));
+  const view = h('main', { class: `hm ${known.length ? 'knows' : ''}` },
+    h('p', { class: 'hm-mark', html: `${MARK}Unison` }), words);
   root.append(view);
 
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let raf = 0;
-  let begun = 0;
-  function frame(t) {
-    begun ||= t;
-    const p = Math.min(1, Math.max(0, (t - begun - APART) / TOGETHER));
-    const apart = (1 - p) ** 2 * (1 + 2 * p);
-    for (const d of lit) {
-      const turn = (t - begun) / PERIOD + d.phase * apart;
-      const breath = calm.matches ? .9 : ((1 + Math.cos(turn * 2 * Math.PI)) / 2) ** 1.5;
-      d.screen.style.opacity = (.4 + .6 * breath).toFixed(3);
-      d.halo.style.opacity = (.25 + .75 * breath).toFixed(3);
-    }
-    if (!calm.matches) raf = requestAnimationFrame(frame);
+  // ---------------------------------------------------------------- the picture that fits this window
+  const wide = matchMedia(WIDE);
+  let gone = false;
+  async function lay() {
+    const now = wide.matches;
+    scene?.destroy();
+    scene = null;
+    view.querySelector('.hm-table')?.remove();
+    view.classList.toggle('wide', now);
+    view.classList.toggle('tall', !now);
+    // Only the picture that is shown is ever loaded.
+    const make = now ? (await import('./table-wide.js')).tableWide : (await import('./table-phone.js')).tablePhone;
+    if (gone || now !== wide.matches) return;
+    const stage = h('div', { class: `hm-table ${now ? 'tw' : 'tp'}`, 'aria-hidden': 'true' });
+    view.prepend(stage);
+    scene = make(stage, { words, join: enter, input: code.input, typing: yes => view.classList.toggle('typing', yes) });
+    if (length) scene.typed(length);
   }
-  raf = requestAnimationFrame(frame);
+  wide.addEventListener('change', lay);
+  lay();
 
   return {
     destroy() {
-      cancelAnimationFrame(raf);
+      gone = true;
+      wide.removeEventListener('change', lay);
+      scene?.destroy();
       code.stop();
       view.remove();
     },

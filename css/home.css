@@ -1,0 +1,128 @@
+/* The start page: the words and the ways in. The picture beside or above them is table.css. The six places of the code are shared with
+   the page of a room, their basics stand in host.css. .wide and .tall are set by js/ui/home-view.js. */
+
+.hm { position: fixed; inset: 0; overflow: hidden; isolation: isolate; }
+.hm-table { z-index: -1; }
+.hm h1 { font-weight: 700; text-wrap: wrap; }
+.hm h1 span { white-space: nowrap; }
+.hm-mark { position: absolute; display: flex; align-items: center; font-weight: 650; letter-spacing: -.02em; line-height: 1; }
+.hm-mark svg { width: auto; }
+.hm-foot { color: var(--text-2); }
+.knows h1, .knows:not(.asks) .hm-foot { display: none; }
+
+/* ------------------------------------------------------------------ the two ways in */
+.hm-go {
+  border: 0; padding: 0 14px; border-radius: 12px; background: var(--text); color: var(--bg); font-weight: 660; letter-spacing: -.015em; touch-action: manipulation;
+  transition: transform .3s var(--ease), background-color .15s;
+}
+.hm-go:active { transform: scale(.975); transition-duration: .06s; }
+/* Whoever knows a room taps that. The other ways are there, but quiet. */
+.knows .hm-go { background: rgb(22 24 27 / .86); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+.hm-ask { display: block; width: fit-content; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; cursor: text; }
+.hm .hm-cells span {
+  position: relative; border-radius: 12px; background: rgb(22 24 27 / .86); color: var(--on-device); font-weight: 710; line-height: 1;
+  transition: box-shadow .15s, background-color .12s;
+}
+/* A letter puts one device on, and stands in its colour: the order is the one of js/ui/together.js. */
+.hm .hm-cells .on, .hm .hm-code:hover .hm-cells .on { background: var(--device); box-shadow: none; animation: hm-land .3s var(--ease); }
+.hm-cells :nth-child(1) { --device: #E9E6DF; }
+.hm-cells :nth-child(2) { --device: #FF6B57; }
+.hm-cells :nth-child(3) { --device: #5AB8FF; }
+.hm-cells :nth-child(4) { --device: #B8E04A; }
+.hm-cells :nth-child(5) { --device: #FF7AC6; }
+.hm-cells :nth-child(6) { --device: #A48BFF; }
+@keyframes hm-land { 0% { transform: scale(.72); } 45% { transform: scale(1.07); } 100% { transform: none; } }
+.hm .hm-code input:focus ~ .hm-cells .next::after { content: ''; width: 2px; height: 40%; background: var(--text); animation: hm-caret 1.1s steps(1) infinite; }
+@keyframes hm-caret { 50% { opacity: 0; } }
+@media (hover: hover) {
+  .hm-go:hover { background: #fff; }
+  .wide .hm-go:hover:not(:active) { transform: scale(1.02); }
+  .knows .hm-go:hover { background: var(--raised); }
+}
+
+/* ------------------------------------------------------------------ a room this device knows */
+.hm-rooms { display: grid; gap: 10px; }
+.hm-rooms:empty { display: none; }
+.hm-room { position: relative; }
+.hm-room > :first-child {
+  display: block; width: 100%; min-height: 64px; padding: .2em 64px .35em 22px; border: 0; border-radius: 18px;
+  background: rgb(44 48 53 / .92); color: var(--text); text-align: left; overflow-wrap: anywhere;
+  font-size: 26px; font-weight: 680; letter-spacing: -.035em; line-height: 1.05; transition: transform .3s var(--ease), background-color .15s;
+}
+.hm-room.home > :first-child { padding-block: .16em .22em; border-radius: 26px; background: var(--text); color: var(--bg); font-weight: 740; letter-spacing: -.055em; line-height: .95; }
+.hm-room > :first-child:active { transform: scale(.985); transition-duration: .06s; }
+.hm-forget {
+  position: absolute; right: 8px; top: 50%; display: grid; place-items: center; width: 48px; height: 48px; margin-top: -24px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--text-2);
+}
+.home .hm-forget { top: 8px; margin: 0; color: rgb(14 15 17 / .6); }
+@media (hover: hover) {
+  .hm-room > :first-child:hover { background: var(--line-strong); }
+  .hm-room.home > :first-child:hover { background: #fff; }
+  .hm-forget:hover { background: rgb(128 128 128 / .22); }
+}
+
+/* ------------------------------------------------------------------ wide: the words on the calm part of the table
+   --u as in table.css: 1 % of the width of a 1440 x 931 window. What has to stay readable or tappable does not shrink with it. */
+.wide {
+  --u: min(1vw, 1.5467vh);
+  --x: max(5vw, env(safe-area-inset-left));  /* the one left edge */
+  --y: calc(var(--u) * 2.9);                 /* the same distance above the mark and below the last line */
+  --tall: clamp(48px, calc(var(--u) * 4.2), 76px);
+}
+.wide .hm-words { display: contents; }
+.wide :is(.hm-mark, h1, .hm-rooms, .hm-ways, .hm-foot) { position: absolute; left: var(--x); }
+.wide .hm-mark { top: var(--y); gap: calc(var(--u) * .7); font-size: max(17px, calc(var(--u) * 1.5)); }
+.wide .hm-mark svg { height: 1.6em; margin: -.1em 0 -.1em -.14em; }
+.wide h1 { top: calc(var(--u) * 10.1); font-size: min(6.5vw, 11.6vh); letter-spacing: -.035em; line-height: .9; }
+/* Each line is moved left by the empty space its own first letter brings along, so the ink stands on the edge, not the boxes. */
+.wide h1 span { display: block; }
+.wide h1 span:nth-child(1) { margin-left: -.046em; }
+.wide h1 span:nth-child(2) { margin-left: -.023em; }
+.wide h1 span:nth-child(3) { margin-left: -.03em; }
+.wide h1 span:nth-child(4) { margin-left: -.028em; }
+.wide .hm-ways { bottom: calc(var(--y) + var(--u) * 4.7); display: flex; align-items: flex-end; gap: max(16px, calc(var(--u) * 2.2)); }
+.wide .hm-go { width: max(148px, calc(var(--u) * 15)); height: var(--tall); font-size: max(16px, calc(var(--u) * 1.36)); }
+.wide .hm-ask { margin-bottom: max(8px, calc(var(--u) * .95)); font-size: max(15px, calc(var(--u) * 1.24)); }
+.wide .hm-cells { gap: max(5px, calc(var(--u) * .45)); grid-template-columns: repeat(6, max(36px, calc(var(--u) * 3.2))); height: var(--tall); }
+.wide .hm-cells span { font-size: max(22px, calc(var(--u) * 2)); }
+.wide .hm-note { top: calc(100% + var(--u) * .6); right: auto; white-space: nowrap; font-size: max(13px, calc(var(--u) * .95)); line-height: 1.3; }
+.wide .hm-foot { bottom: var(--y); font-size: max(14px, calc(var(--u) * 1.04)); line-height: 1.2; }
+
+.wide .hm-rooms { top: calc(var(--u) * 10.6); width: max(300px, calc(var(--u) * 32.2)); }
+.wide .hm-room > :first-child { min-height: max(56px, calc(var(--u) * 4.9)); font-size: max(21px, calc(var(--u) * 1.9)); }
+.wide .hm-room.home > :first-child { min-height: calc(var(--u) * 13.4); padding-left: 26px; font-size: max(52px, calc(var(--u) * 8.4)); }
+.wide.knows:not(.asks) .hm-ways { bottom: var(--y); gap: 10px; }
+.wide.knows:not(.asks) .hm-go { width: calc((max(300px, var(--u) * 32.2) - 10px) / 2); } /* together as wide as the rooms */
+
+/* ------------------------------------------------------------------ tall: the words at the bottom, the picture takes the room above */
+.tall { --vh: 1vh; --pad: clamp(20px, 5.6vw, 30px); }
+@supports (height: 1svh) { .tall { --vh: 1svh; } }
+.tall .hm-mark { left: var(--pad); top: max(20px, env(safe-area-inset-top)); gap: 9px; font-size: 19px; line-height: 24px; }
+.tall .hm-mark svg { height: 27px; margin: -1px 0 -2px -3px; }
+.tall .hm-words { position: absolute; left: var(--pad); right: var(--pad); bottom: max(clamp(14px, calc(var(--vh) * 2.6), 26px), env(safe-area-inset-bottom)); }
+.tall h1 { font-size: min(11.5vw, calc(var(--vh) * 6.72)); letter-spacing: -.04em; line-height: .94; }
+.tall h1 span:nth-child(-n+2) { display: block; }
+.tall .hm-ways { display: grid; max-width: 460px; margin-top: clamp(18px, calc(var(--vh) * 3.2), 30px); }
+.tall .hm-go { width: 100%; height: clamp(50px, calc(var(--vh) * 7.4), 62px); font-size: 19px; }
+.tall .hm-join { margin-top: clamp(14px, calc(var(--vh) * 2.8), 26px); transition: transform .34s var(--ease); }
+.tall .hm-ask { padding-bottom: clamp(8px, calc(var(--vh) * 1.3), 12px); font-size: 17px; line-height: 22px; }
+.tall .hm-cells { height: clamp(48px, calc(var(--vh) * 6.7), 58px); }
+.tall .hm-cells span { font-size: 27px; }
+.tall .hm-foot { margin-top: clamp(9px, calc(var(--vh) * 1.75), 14px); font-size: 14px; line-height: 20px; transition: opacity .2s; }
+/* The note about a wrong letter takes the place of the last line: no hole in the page while nobody needs it. */
+.tall .hm-note { top: calc(100% + clamp(9px, calc(var(--vh) * 1.75), 14px)); font-size: 14px; line-height: 20px; }
+.tall:has(.hm-note:not(:empty)) .hm-foot { opacity: 0; }
+
+.tall .hm-room.home > :first-child { min-height: clamp(112px, calc(var(--vh) * 17), 150px); font-size: clamp(64px, calc(var(--vh) * 11), 92px); }
+.tall.knows .hm-ways { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; max-width: none; }
+.tall.knows .hm-go { font-size: 17px; }
+.tall.knows.asks .hm-ways { grid-template-columns: 1fr; gap: 0; }
+
+/* The keyboard covers half of a phone: then only the table and the six places stay, right above it. */
+.tall :is(.hm-mark, h1, .hm-go, .hm-rooms, .hm-foot) { transition-property: opacity, transform, background-color; }
+.typing :is(.hm-mark, h1, .hm-go, .hm-rooms, .hm-foot) { opacity: 0; pointer-events: none; transition-duration: .16s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hm .hm-cells .on, .hm .hm-code input:focus ~ .hm-cells .next::after { animation: none !important; }
+}

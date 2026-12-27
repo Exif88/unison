@@ -1,0 +1,182 @@
+/* The devices on the table: the picture of the start page. Two scenes, .tw for a wide screen (js/ui/table-wide.js) and .tp for a phone
+   (js/ui/table-phone.js). Their screens show what the app itself shows while it plays (css/sat.css). */
+
+/* ================================================================== wide
+   One unit measures everything: --u is 1 % of the width of a 1440 x 931 window, and gets smaller when the window is lower than that, so
+   the picture keeps its cut in every window. Inside .tw 1em = 1u. */
+.tw {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-size: var(--u);
+  perspective: 150em; perspective-origin: calc(100% - 32em) 50%;
+}
+/* Every device has a plane of its own, all with the same camera: they are painted in the order they stand in, back to front, and the
+   browser never has to cut one device along the plane of another (the laptop's lid would slice half the table). */
+.tw .plane { position: absolute; left: calc(100% - 32em); top: 50%; transform-style: preserve-3d; }
+.tw .table { transform-style: flat; }
+.tw .dev { position: absolute; transform-style: preserve-3d; }
+.tw p { white-space: nowrap; }
+
+/* the table: the light of all screens in one small picture, the ring while it runs, and the wood over both */
+.tw .table > * { position: absolute; }
+.tw .lamp, .tw .tube { will-change: transform; } /* new in every frame: apart from the rest, so wood, glass and names are painted only once */
+.tw .ring { opacity: 0; }
+/* The light gets stronger towards the devices, not under the words: here the table stays as dark as it is without them. */
+.tw .calm {
+  position: absolute; inset: 0 51.4em 0 0;
+  background: linear-gradient(270deg, transparent, rgb(14 15 17 / .34) 4em, rgb(14 15 17 / .58) 10em, rgb(14 15 17 / .74) 18em, rgb(14 15 17 / .8) 30em);
+}
+
+/* a body: the walls that can be seen, and the face on top of them */
+.tw .cast { position: absolute; background: #000; }
+.tw .wall { position: absolute; left: 0; top: 0; transform-origin: 50% 0; backface-visibility: hidden; }
+.tw .bounce { position: absolute; inset: 0; }
+.tw .dark .bounce { opacity: 0; }
+.tw .side::before, .tw .side::after { content: ''; position: absolute; top: .08em; bottom: .1em; width: .1em; background: rgb(239 237 232 / .07); }
+.tw .side::before { left: 1em; }
+.tw .side::after { right: 1em; }
+.tw .key {
+  position: absolute; top: .34em; height: .5em; border-radius: .25em;
+  background: linear-gradient(#6a6d72, #303338 26%, #141517); box-shadow: 0 0 0 .06em #040405;
+}
+.tw .port {
+  position: absolute; left: 50%; top: .42em; width: 1.46em; height: .46em; margin-left: -.73em; border-radius: .23em;
+  background: linear-gradient(#000 40%, #1c1e21); box-shadow: 0 .04em 0 rgb(239 237 232 / .16);
+}
+.tw .holes {
+  position: absolute; top: .52em; width: 1.6em; height: .26em;
+  background: radial-gradient(circle, #000 .1em, transparent .125em) 0 0 / .4em .26em;
+}
+.tw .notch {
+  position: absolute; left: 50%; top: 0; width: 6.4em; height: .36em; margin-left: -3.2em; border-radius: 0 0 .36em .36em;
+  background: linear-gradient(#050506, #2b2d31);
+}
+
+.tw .face { position: absolute; }
+.tw .glass { position: absolute; }
+.tw .bloom { position: absolute; opacity: 0; }
+.tw .over { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0; }
+.tw .island {
+  position: absolute; left: 50%; top: .92em; width: 3.4em; height: 1em; margin-left: -1.7em; border-radius: .5em; background: #030304;
+}
+.tw .island::after, .tw .lens {
+  content: ''; position: absolute; border-radius: 50%; width: .42em; height: .42em;
+  background: radial-gradient(circle at 36% 32%, #5b6068 0 9%, #22252a 24%, #0b0c0e 62%);
+}
+.tw .island::after { right: .3em; top: .29em; }
+
+/* the playing screen, as the app draws it (css/sat.css): the note in three tones is a canvas exactly as large as the screen, the name on
+   the line lies over it */
+.tw .tube { position: absolute; }
+.tw .screen { position: absolute; overflow: hidden; color: var(--on-device); }
+.tw .words { position: absolute; inset: 0; }
+.tw .screen i { position: absolute; display: block; }
+.tw .line { left: 0; right: 0; top: 50%; background: currentColor; }
+.tw .name {
+  position: absolute; left: 0; right: 0; bottom: 50%; padding-bottom: .1em; text-align: center;
+  font-weight: 740; letter-spacing: -.05em; line-height: .86;
+}
+.tw .name span { display: block; }
+/* Only a device that has found the others says so. */
+.tw .under {
+  position: absolute; left: 0; right: 0; top: calc(50% + .72em); text-align: center;
+  font-weight: 600; letter-spacing: -.01em; line-height: 1.2; opacity: 0; transition: opacity .5s;
+}
+.tw .synced .under { opacity: 1; }
+.tw .screen .sheen { inset: -3em; }
+
+/* the laptop */
+.tw .deck { position: absolute; }
+.tw .deck svg, .tw .spill svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tw .spill { position: absolute; inset: 0; border-radius: inherit; opacity: 0; }
+.tw .lid { position: absolute; transform-origin: 50% 100%; transform-style: preserve-3d; }
+.tw .lid > div { position: absolute; inset: 0; }
+.tw .back { background: linear-gradient(#5b5e63, #1a1b1e 12%); }
+.tw .lens { left: 50%; margin-left: -.15em; width: .3em; height: .3em; }
+.tw .hinge {
+  position: absolute; left: 4em; right: 4em; bottom: -.3em; height: .72em; border-radius: .2em;
+  background: linear-gradient(#020203, #26282c 55%, #08090a);
+}
+
+/* ================================================================== phone
+   Measured in --u: one step of a drawing that is 430 wide and 394 high above the words. The script sets it. The numbers of the camera
+   and of the phones stand in the script as well, because it paints their sides and their light. */
+.tp {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; -webkit-user-select: none; user-select: none;
+  perspective: calc(var(--u) * 1100); perspective-origin: 50% var(--oy);
+  transition: transform .34s var(--ease);
+}
+/* The table. Everything lies in it; only this one plane ever drifts. */
+.tp .plane {
+  position: absolute; left: 50%; top: var(--oy); width: 0; height: 0; transform-origin: 0 0;
+  transform-style: preserve-3d; transform: rotateX(46deg) rotateZ(-18deg);
+  animation: tp-drift 17s ease-in-out -8.5s infinite alternate; will-change: transform;
+}
+@keyframes tp-drift {
+  from { transform: rotateX(45.3deg) rotateZ(-19.1deg); }
+  to   { transform: rotateX(46.7deg) rotateZ(-16.9deg); }
+}
+.tp .table {
+  position: absolute; left: calc(var(--u) * -400); top: calc(var(--u) * -520);
+  width: calc(var(--u) * 861); height: calc(var(--u) * 1141);
+}
+.tp .table > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Drawn at half its largest size. Sharp in front, a short tail of light behind it. */
+.tp .ring {
+  position: absolute; left: calc(var(--u) * 94); top: calc(var(--u) * 212);
+  width: calc(var(--u) * 620); height: calc(var(--u) * 620); border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(closest-side, rgb(233 230 223 / 0) 76%, rgb(233 230 223 / .07) 92%, rgb(233 230 223 / .2) 98.7%,
+    #E9E6DF 99.1%, #E9E6DF 99.7%, rgb(233 230 223 / 0) 100%);
+}
+
+/* A phone: 194 x 402 and 23 thick. Its body is painted (metal, side, bezel), its screen is live. */
+.tp .phone {
+  position: absolute; left: calc(var(--u) * -97); top: calc(var(--u) * -201); width: calc(var(--u) * 194); height: calc(var(--u) * 402);
+  transform: translate3d(calc(var(--u) * var(--x)), calc(var(--u) * var(--y)), calc(var(--u) * var(--z))) rotateZ(calc(var(--turn) * 1deg));
+}
+.tp .phone > canvas {
+  position: absolute; left: calc(var(--u) * -8); top: calc(var(--u) * -8); width: calc(var(--u) * 210); height: calc(var(--u) * 440);
+}
+.tp .phone > .tint { opacity: 0; will-change: opacity; }
+.tp .screen {
+  position: absolute; inset: calc(var(--u) * 8); overflow: hidden; border-radius: calc(var(--u) * 21); background: #060607;
+}
+/* The app's playing screen (css/sat.css): the note in three tones, the name standing on the line. */
+.tp .lit { position: absolute; inset: 0; background: color-mix(in oklab, var(--device) 34%, #08080A); color: var(--on-device); will-change: opacity; }
+.tp .lit > i {
+  position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 301.8); height: calc(var(--u) * 212.5);
+  margin: calc(var(--u) * -106.25) 0 0 calc(var(--u) * -150.9); border-radius: 50%; will-change: transform;
+  transform: rotate(-24deg) scale(1.4);
+}
+.tp .lit > .mid { background: color-mix(in oklab, var(--device) 68%, #08080A); }
+.tp .lit > .head { background: var(--device); }
+/* A flash is more of its own colour, up to the corners, never white. */
+.tp .lit > .glare { inset: 0; width: auto; height: auto; margin: 0; border-radius: 0; transform: none; background: var(--device); opacity: 0; will-change: opacity; }
+.tp .line { position: absolute; left: 0; right: 0; top: 50%; height: calc(var(--u) * 1.6); background: currentColor; }
+.tp .name {
+  position: absolute; left: 0; right: 0; bottom: 50%; padding-bottom: .1em; text-align: center; white-space: nowrap;
+  font-size: calc(var(--u) * var(--size)); font-weight: 740; letter-spacing: -.05em; line-height: .86;
+}
+.tp .name span { display: block; }
+.tp .state {
+  position: absolute; left: 0; right: 0; top: calc(50% + var(--u) * 9); text-align: center; white-space: nowrap;
+  font-size: calc(var(--u) * 12.4); font-weight: 620; letter-spacing: -.012em; line-height: 1.25;
+  opacity: 0; transform: translateY(calc(var(--u) * -4)); transition: opacity .3s, transform .5s var(--ease);
+}
+/* Only a phone the ring has reached may say so. */
+.tp .sync .state { opacity: 1; transform: none; }
+.tp .island {
+  position: absolute; left: 50%; top: calc(var(--u) * 13); width: calc(var(--u) * 56); height: calc(var(--u) * 16.4);
+  margin-left: calc(var(--u) * -28); border-radius: 99px; background: #000;
+}
+.tp .island::after {
+  content: ''; position: absolute; right: calc(var(--u) * 4.6); top: 50%; width: calc(var(--u) * 7); height: calc(var(--u) * 7);
+  margin-top: calc(var(--u) * -3.5); border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #3C4148 0 12%, #16181B 34%, #0A0B0C 70%);
+}
+/* One soft reflection of the light behind the table, from the same side on every phone however it is turned. */
+.tp .glass {
+  position: absolute; inset: calc(var(--u) * 3); border-radius: calc(var(--u) * 26);
+  /* A streak, not a veil: beside it the screen keeps its full colour. */
+  background: linear-gradient(calc(223deg - var(--turn) * 1deg), rgb(239 237 232 / 0) 9%, rgb(239 237 232 / .13) 16%, rgb(239 237 232 / .1) 19%, rgb(239 237 232 / 0) 27%);
+}
+
+@media (prefers-reduced-motion: reduce) { .tp .plane { animation: none !important; } }

@@ -1,7 +1,7 @@
 // The page of a device that joined a room. Three faces, one picture (see css/sat.css): the note to tap before it is in, the
 // note finding its place on the line while it connects, and the note as big as the screen while it plays. Below it lies the
 // slab every device has: what plays, from whom, and the search for a song (now.js).
-import { h, icon, put } from './bits.js';
+import { MARK, h, icon, put } from './bits.js';
 import { createAsked } from './asked.js';
 import { createLineUp, isLiningUp, offersLineUp } from './line-up.js';
 import { createNow } from './now.js';
@@ -20,10 +20,6 @@ const GRACE = 2000;           // a hiccup this short does not change the picture
 const LONG = 20_000;          // from here on waiting deserves another word
 
 const ROLES = { left: 'Left', right: 'Right', center: 'Center', 'rear-left': 'Back left', 'rear-right': 'Back right', sub: 'Bass' };
-
-const MARK = `<svg viewBox="70 60 372 392" fill="currentColor" stroke="currentColor" stroke-width="22" stroke-linecap="round" aria-hidden="true">
-  <g stroke="none"><ellipse cx="180" cy="256" rx="84" ry="58" transform="rotate(-24 180 256)"/><ellipse cx="332" cy="256" rx="84" ry="58" transform="rotate(-24 332 256)"/></g>
-  <path d="M110 276v154M402 236V82"/></svg>`;
 
 const spaced = code => `${code.slice(0, 3)}\u00A0${code.slice(3)}`;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');

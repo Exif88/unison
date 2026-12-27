@@ -1,5 +1,10 @@
 // Small shared pieces of all views: making elements, icons, and the lit shape that stands for a device.
 
+// Two noteheads side by side on one line: "unison" as musicians write it.
+export const MARK = `<svg viewBox="70 60 372 392" fill="currentColor" stroke="currentColor" stroke-width="22" stroke-linecap="round" aria-hidden="true">
+  <g stroke="none"><ellipse cx="180" cy="256" rx="84" ry="58" transform="rotate(-24 180 256)"/><ellipse cx="332" cy="256" rx="84" ry="58" transform="rotate(-24 332 256)"/></g>
+  <path d="M110 276v154M402 236V82"/></svg>`;
+
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {

@@ -1,6 +1,6 @@
 @import url('./play.css');
 
-/* Home and the page of a room. No boxes: the page is a dark room, things are held apart by space and a hairline. What shines is
+/* The page of a room (the start page: home.css). No boxes: the page is a dark room, things are held apart by space and a hairline. What shines is
    either a device (in its colour) or the one thing to act on (chalk). */
 
 .hm [hidden], .hv [hidden], .tip[hidden] { display: none !important; }
@@ -32,45 +32,9 @@
   font-size: 14px; line-height: 1.35; pointer-events: none;
 }
 
-/* ------------------------------------------------------------------ home */
-.hm {
-  position: relative; min-height: 100dvh; overflow: hidden; isolation: isolate;
-  display: grid; grid-template-rows: auto 1fr auto auto; align-content: stretch;
-  padding: clamp(24px, 4.4vh, 52px) clamp(24px, 5vw, 96px);
-}
-.hm-mark { font-size: var(--s-lead); font-weight: 650; letter-spacing: -.02em; }
-.hm h1 {
-  align-self: center; max-width: 7.4em; padding: 4vh 0;
-  font-size: clamp(42px, 6.1vw, 112px); font-weight: 680; letter-spacing: -.03em; line-height: .96;
-}
-.hm-ways { display: grid; grid-template-columns: repeat(2, min(318px, 24vw)); gap: clamp(32px, 4vw, 76px); align-items: end; }
-.hm-way { display: grid; gap: 14px; }
-.hm-way h2 { font-size: 22px; }
-.hm-go { min-height: 60px; width: 100%; font-size: var(--s-lead); }
+/* ------------------------------------------------------------------ six places for a code: start page and room */
 .hm-field { position: relative; }
 .hm-note { position: absolute; top: calc(100% + 8px); left: 0; right: 0; color: var(--text); }
-.hm-ways [hidden], .hm-rooms:empty { display: none; }
-/* A room one was in before stands where the sentence about it all stood. */
-.knows h1, .knows .hm-foot { display: none; }
-.hm.knows { grid-template-rows: auto 1fr auto; }
-.hm-rooms { align-self: end; display: grid; gap: 10px; width: min(100%, 560px); margin-bottom: 26px; }
-.hm-room { position: relative; }
-.hm-room > :first-child {
-  width: 100%; min-height: 72px; padding: 0 64px 4px 24px; border: 0; border-radius: 22px; background: rgb(44 48 53 / .92); color: var(--text); text-align: left;
-  font-size: 28px; font-weight: 680; letter-spacing: -.035em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: transform .15s var(--ease), background .15s;
-}
-.hm-room.home > :first-child { min-height: clamp(128px, 19vh, 190px); border-radius: 32px; background: var(--text); color: var(--bg); font-size: clamp(64px, 11vh, 112px); font-weight: 750; letter-spacing: -.06em; }
-.hm-room > :first-child:hover { background: var(--line-strong); }
-.hm-room.home > :first-child:hover { background: #fff; }
-.hm-room > :first-child:active { transform: scale(.985); }
-.hm-forget { position: absolute; right: 12px; top: 50%; display: grid; place-items: center; width: 48px; height: 48px; margin-top: -24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); }
-.home .hm-forget { top: 12px; margin: 0; color: rgb(14 15 17 / .6); }
-.hm-forget:hover { background: rgb(128 128 128 / .22); }
-.knows .hm-ways { width: min(100%, 560px); grid-template-columns: 1fr 1fr; gap: 10px; }
-.knows .hm-join { grid-column: 1 / -1; }
-.knows .hm-go { min-height: 56px; background: rgb(14 15 17 / .7); font-size: 17px; }
-.hm-foot { margin-top: clamp(38px, 5vh, 52px); color: var(--text-2); }
-
 .hm-code { position: relative; display: block; cursor: text; }
 .hm-code input {
   position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; padding: 0; border: 0; outline: 0;
@@ -84,51 +48,6 @@
 }
 .hm-code:hover .hm-cells span { box-shadow: inset 0 0 0 1px var(--text-3); }
 .hm-code input:focus ~ .hm-cells .next { box-shadow: inset 0 0 0 2px var(--text); }
-
-/* The scene. Everything in it is measured in --u, so it keeps its picture on every screen. */
-.hm-scene { position: absolute; inset: 0; z-index: -1; --u: min(1vw, 1.62vh); }
-.hm-dev { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); transform: translate(-50%, -50%) rotate(var(--r)); }
-.hm-phone { --w: calc(var(--u) * 10.4); --h: calc(var(--u) * 21.6); --round: calc(var(--u) * 1.7); }
-.hm-tablet { --w: calc(var(--u) * 21); --h: calc(var(--u) * 28.5); --round: calc(var(--u) * 1.6); }
-.hm-laptop { --w: calc(var(--u) * 33); --h: calc(var(--u) * 21.4); --round: calc(var(--u) * 1.1); }
-.hm-halo {
-  position: absolute; left: 50%; top: 50%; width: calc(var(--w) + var(--u) * 34); height: calc(var(--h) + var(--u) * 34);
-  transform: translate(-50%, -50%); will-change: opacity; opacity: .1;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--device) 62%, transparent) 18%, color-mix(in srgb, var(--device) 16%, transparent) 58%, transparent);
-}
-.hm-body {
-  position: absolute; inset: 0; padding: calc(var(--u) * .55); border-radius: var(--round); background: #08090A;
-  box-shadow: 0 0 0 1px #2A2D31, 0 calc(var(--u) * 1.2) calc(var(--u) * 3) rgb(0 0 0 / .5);
-}
-.hm-screen { width: 100%; height: 100%; border-radius: calc(var(--round) - var(--u) * .45); background: var(--device); outline: 1px solid transparent; will-change: opacity; opacity: .4; }
-.hm-phone .hm-body::after {
-  content: ''; position: absolute; top: calc(var(--u) * 1.15); left: 50%; width: 26%; height: calc(var(--u) * .72);
-  margin-left: -13%; border-radius: 9em; background: #08090A;
-}
-.hm-dev:nth-child(1) { --x: 93%; --y: 24%; --r: 17deg; }
-.hm-dev:nth-child(2) { --x: 72%; --y: 31%; --r: -14deg; }
-.hm-dev:nth-child(3) { --x: 60.5%; --y: 6%; --r: 38deg; }
-.hm-dev:nth-child(4) { --x: 92%; --y: 86%; --r: -9deg; }
-.hm-dev:nth-child(5) { --x: 69.5%; --y: 79%; --r: 24deg; }
-.hm-dev:nth-child(6) { --x: 83%; --y: 55%; --r: 74deg; }
-
-@media (max-width: 900px) {
-  /* The picture takes what the two ways in leave over, so both stay on the first screen of a phone. */
-  .hm { --sky: max(150px, 100dvh - 470px); padding: 22px 22px max(22px, env(safe-area-inset-bottom)); }
-  .hm h1 { align-self: end; font-size: clamp(38px, 11.4vw, 60px); padding: var(--sky) 0 28px; max-width: 9em; }
-  .hm-ways { grid-template-columns: minmax(0, 420px); gap: 26px; }
-  .hm-way { gap: 12px; }
-  .hm.knows { --sky: max(150px, 100dvh - 380px); }
-  .knows .hm-ways { gap: 10px; }
-  .hm-rooms { margin-bottom: 14px; }
-  .hm-scene { height: calc(var(--sky) + 60px); bottom: auto; --u: min(1.9vw, (var(--sky) + 60px) / 46); }
-  .hm-dev:nth-child(1) { --x: 90%; --y: 60%; --r: 14deg; }
-  .hm-dev:nth-child(2) { --x: 33%; --y: 62%; --r: -16deg; }
-  .hm-dev:nth-child(3) { --x: 6%; --y: 60%; --r: 26deg; }
-  .hm-dev:nth-child(4) { --x: 84%; --y: 2%; --r: -8deg; }
-  .hm-dev:nth-child(5) { --x: 58.5%; --y: 65%; --r: 9deg; }
-  .hm-dev:nth-child(6) { --x: 45%; --y: 15%; --r: 74deg; }
-}
 
 /* ------------------------------------------------------------------ room: the frame */
 .hv {

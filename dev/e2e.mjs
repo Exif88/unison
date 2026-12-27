@@ -83,7 +83,7 @@ const press = (page, text) => page.evaluate(want => {
 async function clickBeat(page) {
   await page.bringToFront();
   await sleep(500);
-  await press(page, 'Play something');
+  await press(page, 'More');
   await sleep(500);
   await press(page, 'Test beat');
 }

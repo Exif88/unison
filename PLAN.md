@@ -88,7 +88,7 @@ is the device whose sound everybody hears: any device in the room, one at a time
 | 4 | Capture (see also "Anybody can play") | `js/audio/source.js`, `js/audio/capture-worklet.js`, `js/audio/encoder.js` |
 | 5 | Player | `js/audio/player.js`, `js/audio/player-worklet.js` |
 | 6 | Tuning | `js/sync/tuning.js`, `js/sync/chirp.js` |
-| 7 | Host view | `js/ui/home-view.js`, `js/ui/host-view.js`, `js/ui/tooltip.js`, `css/host.css`, `fonts/` |
+| 7 | Host view | `js/ui/home-view.js` (with `together.js`, `table-wide.js`, `table-phone.js`, `css/home.css`, `css/table.css`), `js/ui/host-view.js`, `js/ui/tooltip.js`, `css/host.css`, `fonts/` |
 | 8 | Satellite view | `js/ui/sat-view.js`, `js/ui/platform.js`, `js/ui/qr.js`, `css/sat.css`, `manifest.webmanifest`, `sw.js`, `icons/` |
 | 9 | Room | `js/ui/room-map.js`, `js/audio/mix.js`, `css/room.css` |
 | 10 | Cinema | `js/ui/cinema.js`, `js/video/`, `css/cinema.css` |
@@ -289,6 +289,11 @@ device**. Each device gets its own colour when it attaches: the phone's whole sc
 music (all in unison, so you see the sync), and the same colour marks it in the host's list and in the room map, so
 "the pink one, back left" needs no label. Tokens in `css/base.css`; use them, add none without a reason.
 
+- The start page is one picture of the whole idea: devices on a dark table, lit only by their own screens, which show what
+  the app shows while it plays. They start out of step, find each other, and a ring of light runs through all of them.
+  Each letter of a code puts one device on. Everything is drawn in the page (`js/ui/table-wide.js`, `js/ui/table-phone.js`,
+  `css/table.css`), there are no pictures to load. It is there on every device; a room somebody was in before stands
+  where the sentence stands otherwise.
 - Host view is made for a wide laptop screen: use the width, side by side, one screen without scrolling. It folds down.
 - Satellite view is made for a phone in one hand: one thing on the screen, big targets.
 - Rows of devices sit in one shared column grid: the same field at the same place in every row, numbers right-aligned
