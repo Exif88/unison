@@ -84,7 +84,7 @@ test('a short hiccup keeps the picture, a real loss is told', async () => {
   }
   await set({ phase: 'playing' });
   assert.equal(await page.$eval('.sat', e => e.dataset.note), 'full', 'back at once');
-  assert.equal(await text('.sat-state'), 'Keeps time, not lined up yet');
+  assert.equal(await text('.sat-state'), '');
   await set({ phase: 'blocked' });
   await sleep(2200);
   assert.equal(await text('.sat-words h1'), 'No way through');
@@ -149,7 +149,7 @@ test('controls: volume, timing in both steps, and they leave by themselves', asy
 
 test('the slab stays in reach: with the controls open, after a long time, and in the dark only behind one tap', async () => {
   await open('playing');
-  const go = () => page.$eval('.now-go', e => {
+  const go = () => page.$eval('.now-find', e => {
     const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return e.contains(top) && r.bottom <= innerHeight;
   });

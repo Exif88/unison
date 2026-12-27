@@ -1,0 +1,43 @@
+/* setup.html: the key for the song search. What to do on the left, where to get it on the right. */
+.su {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(32px, 6vw, 110px);
+  width: min(1500px, 90vw); min-height: 100dvh; margin: 0 auto; padding: 48px 0;
+}
+.su h1 { font-size: clamp(40px, 5vw, 76px); }
+.su-lead { margin-top: 20px; max-width: 30em; font-size: var(--s-lead); color: var(--text-2); }
+
+.su form { margin-top: 40px; }
+.su label { display: block; margin-bottom: 10px; font-size: 17px; font-weight: 550; }
+.su-row { display: flex; gap: 12px; }
+.su input {
+  flex: 1; min-width: 0; height: 56px; padding: 0 18px;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-m); font-size: 18px;
+}
+.su input::placeholder { color: var(--text-3); }
+.su-row .btn { height: 56px; padding: 0 28px; font-size: 18px; }
+#says { min-height: 3em; margin-top: 12px; font-size: 16px; color: var(--text-2); }
+#says.bad { color: var(--warn); }
+#says.good { color: var(--text); }
+
+.su-facts { margin: 12px 0 0; padding: 0; list-style: none; font-size: 16px; color: var(--text-2); }
+.su-facts li + li { margin-top: 6px; }
+.su-out { display: flex; gap: 8px; margin: 32px 0 0 -18px; font-size: 16px; }
+.su-out a { text-decoration: none; }
+.su-out [hidden] { display: none; }
+
+.su-steps { padding: clamp(24px, 3vw, 44px); }
+.su-steps h2 { font-size: var(--s-title); }
+.su-steps ol { margin: 26px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.su-steps li { position: relative; padding: 0 0 0 48px; font-size: 17px; line-height: 1.5; color: var(--text-2); counter-increment: step; }
+.su-steps li + li { margin-top: 20px; }
+.su-steps li::before {
+  content: counter(step); position: absolute; left: 0; top: -2px; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; border: 1px solid var(--line-strong); color: var(--text); font-size: 15px; font-weight: 600;
+}
+.su-steps b { color: var(--text); font-weight: 600; }
+.su-steps a { color: var(--text); text-underline-offset: 3px; }
+.su-site { user-select: all; }
+
+@media (max-width: 900px) {
+  .su { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 40px; padding: 32px 0 48px; }
+}

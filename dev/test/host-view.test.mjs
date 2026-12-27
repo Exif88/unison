@@ -19,13 +19,27 @@ const device = id => page.evaluate(i => window.unison.state.devices.find(d => d.
 const text = sel => page.$eval(sel, e => e.textContent);
 const shown = sel => page.$eval(sel, e => e.checkVisibility());
 
+const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+let ownAgent;
+// The start page exists only on phones and tablets; a computer never sees it.
+async function asPhone(is) {
+  ownAgent ||= await l.browser.userAgent();
+  await page.setUserAgent(is ? { userAgent: PHONE } : { userAgent: ownAgent });
+}
+const sound = async () => { await page.click('.hv-soundgo'); await frames(); };
+
 async function open(query, width = 1440, height = 900) {
+  await asPhone(query.includes('home'));
   await page.setViewport({ width, height });
   await page.goto(`${l.url}/index.html?mock${query}`);
   await page.waitForSelector(query.includes('home') ? '.hm' : '.hv');
   await sleep(300);
 }
 
+const press = async words => {
+  await page.evaluate(w => [...document.querySelectorAll('.hv button')].find(b => b.checkVisibility() && b.textContent.trim() === w).click(), words);
+  await frames();
+};
 const show = async name => { await page.evaluate(n => import('/dev/lab/strip-states.js').then(m => m[n]()), name); await frames(); };
 // The pages draw once a frame, and a busy Mac takes its time for one.
 const frames = () => page.evaluate(() => new Promise(done => { let n = 4; const next = () => (n-- ? requestAnimationFrame(next) : setTimeout(done, 60)); next(); }));
@@ -53,66 +67,104 @@ test('home: a pasted link works, a letter no code has is explained', async () =>
   await page.waitForFunction(() => location.hash === '#P4RTY9', { timeout: 3000 });
 });
 
-test('home: two ways, open or join, and both fit on the first screen', async () => {
-  for (const [w, h] of [[1440, 900], [1100, 700], [820, 1180], [390, 844], [390, 664], [360, 640]]) {
+test('home: a phone types the code or opens a room, and both fit on the first screen', async () => {
+  for (const [w, h] of [[820, 1180], [390, 844], [390, 664], [360, 640]]) {
     await open('&home', w, h);
-    assert.equal((await page.$$('.hm-way')).length, 2);
+    assert.match(await text('.hm-way:first-child'), /code/);
     const low = await page.$eval('.hm-foot', e => e.getBoundingClientRect().bottom);
     assert.ok(low <= h, `${w}x${h}: ends at ${low}`);
   }
-  await open('&home');
+  await open('&home', 390, 844);
   await page.click('.hm-go');
   await page.waitForSelector('.hv');
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false, 'the room comes first, nobody is asked what to play');
+});
+
+test('a computer: the room is open at once, and joining another one is a small thing', async () => {
+  await asPhone(false);
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(`${l.url}/index.html?mock&home&idle&devices=1`); // the way app.js goes without a code
+  await page.waitForSelector('.hv');
+  await frames();
+  assert.equal(await page.$('.hm'), null);
+  assert.equal(await shown('.hv-qr'), true);
+  await press('Join a room instead');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.hv-elsewhere input')), true);
+  await page.keyboard.type('p4rt');
+  await press('Stay here');
+  assert.equal(await shown('.hv-elsewhere'), false);
+  await press('Join a room instead');
+  await page.keyboard.type('y9');
+  await page.waitForFunction(() => location.hash === '#P4RTY9', { timeout: 3000 });
+  // Whoever is in the room would lose it, so it asks once.
+  await open('&devices=3');
+  await press('Join a room instead');
+  assert.equal(await shown('.hv-elsewhere'), false);
+  await press('End this room?');
+  assert.equal(await shown('.hv-elsewhere'), true);
 });
 
 const STATES = {
   tab: () => {},
   silent: () => window.unison.mockSet({ phase: 'paused' }),
-  taken: () => { window.unison.mockSet({ phase: 'live' }); window.unison.mockTakeover('d4'); },
+  other: () => { window.unison.mockSet({ phase: 'live' }); window.unison.mockTakeover('d4'); },
   long: () => window.unison.mockTakeover('d1', { title: 'Khruangbin – Evan Finds the Third Room (Official Video) – YouTube', kind: 'tab', controls: null }),
   mine: () => window.unison.chooseSource('file', { files: [new File(['x'], 'One.mp3'), new File(['x'], 'Two.mp3')] }),
-  opening: () => window.unison.mockSet({ stage: 'opening' }),
-  listening: () => import('/dev/lab/strip-states.js').then(m => m.listening()),
-  together: () => import('/dev/lab/strip-states.js').then(m => m.together()),
-  apart: () => import('/dev/lab/strip-states.js').then(m => m.apart()),
-  clicked: () => window.unison.mockSet({ lineup: null, tuning: { step: 'done', id: null, done: 3, total: 3, message: '', results: { d1: { heard: true, offsetMs: 40 }, d2: { heard: true, offsetMs: 47.3 }, d3: { heard: false, offsetMs: null } } } }),
+  tuned: () => import('/dev/lab/strip-states.js').then(m => m.tuned()),
+  untuned: () => import('/dev/lab/strip-states.js').then(m => m.untuned()),
+  offline: () => window.unison.mockSet({ signal: { up: 0, total: 3 } }),
+  empty: () => { window.unison.mockSet({ signal: { up: 2, total: 3 } }); window.unison.mockTakeover('d1'); window.unison.mockSet({ playing: null, phase: 'idle' }); },
+};
+const SOUND = {
+  open: () => document.querySelector('.hv-soundgo').click(),
+  clicked: () => window.unison.mockSet({ tuning: { step: 'done', id: null, done: 3, total: 3, message: '', results: { d1: { heard: true, offsetMs: 40 }, d2: { heard: true, offsetMs: 47.3 }, d3: { heard: false, offsetMs: null } } } }),
   delay: () => { window.unison.mockSet({ tuning: null }); window.unison.setDelay('manual', 300); document.querySelector('.hv-delay .btn').click(); },
-  surround: () => { document.querySelector('.hv-delay .btn').click(); window.unison.mockSet({ signal: { up: 0, total: 3 } }); window.unison.setLayout('surround'); },
+  surround: () => { document.querySelector('.hv-delay .btn').click(); window.unison.setLayout('surround'); },
   details: () => document.querySelectorAll('.hv-more')[1].click(),
-  empty: () => { document.querySelectorAll('.hv-more')[1].click(); window.unison.mockTakeover('d1'); window.unison.mockSet({ playing: null, phase: 'idle' }); },
 };
 
 test('host: one screen without scrolling, and nothing below the slab ever moves', async () => {
   for (const [w, h] of [[1440, 900], [1920, 1080], [1100, 700]]) {
     await open('', w, h);
     const places = {};
-    for (const [name, go] of Object.entries(STATES)) {
+    for (const [name, go] of Object.entries({ ...STATES, ...SOUND })) {
       await page.evaluate(go);
-      if (name === 'surround') await page.waitForSelector('.cut', { timeout: 6000 });
+      if (name === 'offline') await page.waitForSelector('.cut', { timeout: 6000 });
       await frames();
       const over = await page.evaluate(() => {
-        const box = s => document.querySelector(s).getBoundingClientRect();
-        const cut = ['.lineup > p', '.now-from', '.now-title', '.hv-stage', '.now-acts button', '.lineup-row'].flatMap(s => [...document.querySelectorAll(s)]).filter(e => e.checkVisibility());
+        const low = s => { const e = document.querySelector(s); return e.checkVisibility() ? e.getBoundingClientRect().bottom - innerHeight : 0; };
+        const cut = ['.lineup > p', '.now-from', '.now-title', '.now button', '.lineup-row', '.hv-links', '.hv-seg b'].flatMap(s => [...document.querySelectorAll(s)]).filter(e => e.checkVisibility());
         return {
           x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight,
-          room: box('.hv-room').bottom - innerHeight, join: box('.hv-join').bottom - innerHeight, devices: box('.hv-devices').bottom - innerHeight,
+          room: low('.hv-room'), join: low('.hv-links'), devices: low('.hv-sound'),
           words: Math.max(...cut.map(e => Math.max(e.scrollWidth - e.clientWidth, e.matches('p:not(.now-from), h1') ? e.scrollHeight - e.clientHeight - 6 : 0))),
         };
       });
       for (const [side, by] of Object.entries(over)) assert.ok(by <= 0.5, `${w}x${h} ${name}: ${side} too big by ${by}`);
-      places[name] = await page.evaluate(() => ['.hv-main', '.room-slot', '.hv-list', '.lineup-row', '.now-go'].map(s => {
+      places[name] = await page.evaluate(() => ['.hv-main', '.hv-list', '.hv-soundgo', '.now-title', '.now-go, .now-find'].map(s => {
         const r = document.querySelector(s).getBoundingClientRect();
-        return `${s} ${Math.round(r.top)}`;
+        return `${s} ${Math.round(r.left)},${Math.round(r.top)}`;
       }).join(' '));
     }
     assert.equal(new Set(Object.values(places)).size, 1, `${w}x${h}: ${JSON.stringify(places, null, 1)}`);
   }
 });
 
+test('host: the first look is the code, what plays and who is here; the rest waits behind "Sound"', async () => {
+  await open('');
+  const seen = () => page.evaluate(() => Object.fromEntries(['.hv-qr', '.hv-list', '.hv-room', '.lineup', '.hv-delay', '.hv-more', '.c-role'].map(s => [s, document.querySelector(s).checkVisibility()])));
+  assert.deepEqual(await seen(), { '.hv-qr': true, '.hv-list': true, '.hv-room': false, '.lineup': false, '.hv-delay': false, '.hv-more': false, '.c-role': false });
+  await sound();
+  assert.deepEqual(await seen(), { '.hv-qr': false, '.hv-list': true, '.hv-room': true, '.lineup': true, '.hv-delay': true, '.hv-more': true, '.c-role': false });
+  assert.ok((await page.$$('.room-device')).length === 5);
+  await sound();
+  assert.equal(await shown('.hv-qr'), true);
+});
+
 test('host: "in sync" is said only after a microphone has listened and nothing speaks against it', async () => {
   await open('&devices=3');
-  const all = () => page.evaluate(() => ['.hv-verdict', '.hv-list', '.room-devices', '.lineup'].map(s => {
+  await sound();
+  const all = () => page.evaluate(() => ['.hv-count', '.hv-list', '.room-devices', '.lineup', '.hv-sound'].map(s => {
     const e = document.querySelector(s).cloneNode(true);
     for (const x of e.querySelectorAll('[hidden], option')) x.remove();
     return e.textContent;
@@ -120,43 +172,41 @@ test('host: "in sync" is said only after a microphone has listened and nothing s
   await show('getting');
   assert.doesNotMatch(await all(), /in sync/i);
   await show('untuned');
-  assert.match(await all(), /All 3 keep time/);
   assert.doesNotMatch(await all(), /in sync/i);
   await show('tuned');
   assert.match(await all(), /All 3 in sync/);
-  await show('together');
   await show('apart');
   await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.map(d => ({ ...d, tuned: true })) }));
   await frames();
-  assert.match(await all(), /Heard 62 ms apart/);
   assert.doesNotMatch(await all(), /in sync/i, 'the ear is right, not what was measured before');
 });
 
-test('host: asks for lining up until it is done, then never again for the same devices', async () => {
+test('host: one gentle line while it is worth lining up, then never again for the same devices', async () => {
   await open('&devices=3');
-  const lead = () => page.evaluate(() => ({
-    button: document.querySelector('.lineup-go').classList.contains('primary'),
-    link: [...document.querySelectorAll('.hv-link')].some(b => b.textContent === 'Line them up' && b.checkVisibility()),
-  }));
+  const hint = () => page.$eval('.hv-sound p', e => (e.checkVisibility() ? e.innerText.trim() : ''));
+  await show('tuned');
+  assert.equal(await hint(), '');
   await show('untuned');
-  assert.deepEqual(await lead(), { button: true, link: true });
+  assert.match(await hint(), /^Not lined up yet: one may be late\. Line up$/);
   // One of them stands in another room and is not heard. It stays as it was, and nobody is asked a second time.
   await page.evaluate(() => window.unison.mockSet({
-    lineup: { step: 'done', done: 0, total: 0, spreadMs: .4, beforeMs: 9, why: 'unheard' },
+    tuning: { step: 'done', id: null, done: 3, total: 3, message: '', results: { d0: { heard: true, offsetMs: 0 }, d1: { heard: true, offsetMs: 9 }, d2: { heard: false, offsetMs: null } } },
     devices: window.unison.state.devices.map(d => ({ ...d, tuned: d.id !== 'd2' })),
   }));
   await frames();
-  await page.evaluate(() => window.unison.mockSet({ lineup: null }));
+  await page.evaluate(() => window.unison.dismissTuning());
   await frames();
-  assert.deepEqual(await lead(), { button: false, link: false });
-  assert.match(await text('.hv-stage'), /Pixel 9 is not lined up yet/);
+  assert.equal(await hint(), '');
   // Somebody new is another matter.
   await page.evaluate(() => {
     const [, d] = window.unison.state.devices;
-    window.unison.mockSet({ devices: [...window.unison.state.devices, { ...d, id: 'new', name: 'New one', tuned: false }] });
+    window.unison.mockSet({ devices: [...window.unison.state.devices.map(o => ({ ...o, tuned: true })), { ...d, id: 'new', name: 'New one', tuned: false }] });
   });
   await frames();
-  assert.deepEqual(await lead(), { button: true, link: true });
+  assert.equal(await hint(), 'New one is not lined up yet. Line up');
+  await press('Line up');
+  assert.equal(await state('tuning.step'), 'listening');
+  assert.equal(await shown('.lineup'), true, 'and one sees what happens');
 });
 
 test('host: rows are updated, never rebuilt', async () => {
@@ -182,6 +232,7 @@ test('host: rows are updated, never rebuilt', async () => {
 
 test('host: everything about a device works by keyboard', async () => {
   await open('');
+  await sound();
   await page.focus('.hv-list > li:nth-child(2) .hv-name');
   await page.keyboard.press('Enter');
   await page.keyboard.type('Pink one');
@@ -224,6 +275,7 @@ test('host: everything about a device works by keyboard', async () => {
 
 test('host: every way of being connected and every delay has its words', async () => {
   await open('');
+  await sound();
   await page.click('.hv-list > li:nth-child(2) .hv-more');
   for (const [path, words] of [['direct', 'Same network'], ['internet', 'Over the internet'], ['relay', 'Through the relay']]) {
     await page.evaluate(p => window.unison.setDevice('d1', { path: p }), path);
@@ -243,7 +295,7 @@ test('host: every way of being connected and every delay has its words', async (
   await page.keyboard.press('Escape');
   assert.equal(await shown('.hv-delaybox'), false);
   await page.click('.hv-delay .btn');
-  await page.click('.hv-code');
+  await page.click('.hv-count');
   assert.equal(await shown('.hv-delaybox'), false, 'a click beside it closes it');
 });
 
@@ -252,11 +304,11 @@ test('host: a phone that opened the room has the slab under the thumb, wherever 
   for (const y of [0, 700, 3000]) {
     await page.evaluate(to => scrollTo(0, to), y);
     await frames();
-    const { top, bottom } = await page.$eval('.now-go', e => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
-    assert.ok(top > 700 && bottom <= 844, `at ${y}: ${top} to ${bottom}`);
+    const { top, bottom } = await page.$eval('.now-do', e => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+    assert.ok(top > 600 && bottom <= 844, `at ${y}: ${top} to ${bottom}`);
   }
   // Nothing at the end of the page hides behind it.
-  const [end, slab] = await page.evaluate(() => [document.querySelector('.hv-room').getBoundingClientRect().bottom, document.querySelector('.now').getBoundingClientRect().top]);
+  const [end, slab] = await page.evaluate(() => [document.querySelector('.hv-sound').getBoundingClientRect().bottom, document.querySelector('.now').getBoundingClientRect().top]);
   assert.ok(end <= slab, `${end} under ${slab}`);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
@@ -293,10 +345,8 @@ test('host: draws nothing while the page is hidden, and leaves nothing behind', 
   assert.equal(calls.hidden, 0);
   assert.ok(calls.awake > 10 && calls.again > 10, JSON.stringify(calls));
 
-  await page.click('.hv-mark');
-  assert.match(await text('.hv-mark'), /End for all/);
-  await page.click('.hv-mark');
-  await page.waitForSelector('.hm');
+  await page.evaluate(() => { location.hash = '#K7MX2P'; });
+  await page.waitForSelector('.sat');
   assert.equal(await page.$('.tip'), null);
   assert.deepEqual(errors, []);
 });

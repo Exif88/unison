@@ -37,14 +37,14 @@ export const clockTime = v => {
 // ---------------------------------------------------------------- what this device put on
 
 // Kept beside the views, not in them: when the page changes while the room goes on, "Play mine again" must still work.
-let last = null;      // { kind, options } or { link }: the last thing started from here
+let last = null;      // { kind, options }, { link } or { song: () => {} }: the last thing started from here
 let taken = null;     // where it was when somebody else took over: { index, position }, else null
 let before = null;    // { room, self, controls, at } of the state before
 
 const place = (c, at) => (c ? { index: c.index || 0, position: c.position + (c.paused ? 0 : performance.now() - at) } : {});
 
 /**
- * createMine(session) → { note(state) → boolean, choose(kind, options), wish(link), again(), link }
+ * createMine(session) → { note(state) → boolean, choose(kind, options), wish(link, title), song(start), again(), link }
  * note() is told every state and answers: was this device playing until somebody else took over?
  */
 export function createMine(session) {
@@ -53,14 +53,19 @@ export function createMine(session) {
     taken = null;
     await session.chooseSource(kind, options);
   }
-  async function wish(link) {
-    last = { link };
+  async function wish(link, title) {
+    last = { link, title };
     taken = null;
-    await session.wish(link);
+    await session.wish(link, title);
+  }
+  async function song(start) {
+    last = { song: start };
+    taken = null;
+    await start();
   }
   return {
-    choose, wish,
-    get link() { return last?.link || last?.options.link || ''; },
+    choose, wish, song,
+    get link() { return last?.link || last?.options?.link || ''; },
     note(state) {
       if (before?.room !== state.room) before = taken = null;
       const who = whoPlays(state), controls = state.playing?.controls || null;
@@ -73,7 +78,8 @@ export function createMine(session) {
     // Goes on where it was, as far as the source can.
     async again() {
       if (!last) return;
-      if (last.link) { await wish(last.link); return; }
+      if (last.song) { await song(last.song); return; }
+      if (last.link) { await wish(last.link, last.title); return; }
       const { index, position } = taken || {};
       await choose(last.kind, last.options);
       if (session.state.error || !session.state.source?.controls) return;

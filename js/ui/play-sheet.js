@@ -1,210 +1,156 @@
-// "Play something from here": one sheet, the same on every device, in the colour of the device it belongs to. On top a
-// link, below it only what this device can really do. It has one place for whatever it has to say (the ways, a link it
-// recognised, the radio, what went wrong), so nothing in it ever moves.
+// What lies behind the slab (now.js): the search for a song, own files and radio, and what to do when something goes wrong.
+// One sheet, in the colour of the device it belongs to. "Play a tab" needs none of it, only the browser's own question.
 import { STATIONS } from '../audio/radio.js';
-import { deviceShape, h, hide, icon, put } from './bits.js';
-import { askLine, computerFor, thisDevice, whoPlays } from './playing.js';
-
-const ASKING_LONG = 7000; // ms; by then a computer that can play it has begun
+import { h, hide, icon, put } from './bits.js';
+import { clockTime, computerFor } from './playing.js';
 
 /**
- * createPlaySheet({ session, mine }) → { el, open(), close(), draw(state), run(start), files(list), preview() }
- *   run(start)    starts something and, when it fails, opens the sheet with what to do about it
- *   files(list)   the same for files that were dropped on the page
- *   preview()     only the first seconds of the song play: says what to do about it
+ * createPlaySheet({ session, mine, redraw }) → {
+ *   el, draw(state), close()
+ *   search()      the field with the keyboard up, call it straight from the tap      more()   files, radio, microphone, beat
+ *   tab()         the browser asks which tab                    pick()   own files      radio()  the stations
+ *   run(start)    starts something and, when it fails, says what to do about it          files(list)   files that were dropped
+ *   preview()     only the first seconds of a song play: says what to do about it
+ *   waiting       null | { title, on }: a song that was tapped and does not play yet. on = the device where somebody has to press Play
+ * }  redraw() is called when `waiting` changes by itself.
  */
-export function createPlaySheet({ session, mine }) {
+export function createPlaySheet({ session, mine, redraw }) {
   let state = session.state;
-  let face = '';            // 'ways' | 'link' | 'radio' | 'trouble'
-  let found = null;         // the link in the field, as parseLink() sees it (js/stage/link.js)
-  let known = null;         // what its service tells about it: { title, artist }, or { no: why nobody can play it }
+  let face = '';            // 'search' | 'ways' | 'radio' | 'trouble'
   let retry = null;         // what "Try again" does
   let busy = false;
-  let asking = 0, slow = false;
-  const links = () => Promise.all([import('../stage/link.js'), import('../stage/about.js')]);
+  let waiting = null;
 
-  // ---------------------------------------------------------------- the link
+  // ---------------------------------------------------------------- the search
+
+  let finding = null;
+  const finder = () => (finding ||= import('../find/find.js').then(m => m.createFinder({ session })).catch(e => { finding = null; throw e; }));
+  let asked = 0;
 
   const field = h('input', {
-    type: 'text', inputmode: 'url', enterkeyhint: 'go', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
-    placeholder: 'Paste a link', 'aria-label': 'Paste a link', oninput: read,
+    type: 'text', inputmode: 'search', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+    placeholder: 'Search a song', 'aria-label': 'Search a song', 'aria-controls': 'ps-found',
+    oninput() { clear.hidden = !field.value; find(); }, // it waits for a moment of rest by itself
   });
-  const paste = h('button', {
-    class: 'ps-paste', type: 'button',
-    async onclick() {
-      if (field.value) { field.value = ''; read(); field.focus(); return; }
-      try {
-        field.value = (await navigator.clipboard.readText()).trim();
-        read();
-      } catch { /* not allowed: then by hand */ }
-      if (!found) { field.focus(); field.select(); }
-    },
-  });
-  const form = h('form', { class: 'ps-link', onsubmit(e) { e.preventDefault(); if (found && !go.disabled) play(); } }, field, paste);
+  const clear = h('button', {
+    class: 'ps-clear', type: 'button', 'aria-label': 'Clear', hidden: true,
+    onclick() { field.value = ''; clear.hidden = true; find(); field.focus(); },
+  }, icon('close', 22));
+  const form = h('form', { class: 'ps-field', role: 'search', onsubmit(e) { e.preventDefault(); field.blur(); } },
+    icon('search', 24), field, clear);
+  const list = h('ul', { class: 'ps-songs', id: 'ps-found' });
+  const nothing = h('p', { class: 'ps-nothing', 'aria-live': 'polite' });
+  const searchFace = h('div', { class: 'ps-face ps-search' }, list, nothing);
 
-  async function read() {
-    const text = field.value.trim();
-    const isNew = () => text !== field.value.trim(); // typed on meanwhile
-    const [{ parseLink }, { about }] = await links();
-    if (isNew()) return;
-    found = parseLink(text);
-    known = null;
-    show(found || /\S\.\S/.test(text) ? 'link' : 'ways');
-    draw(state);
-    if (found?.needs !== 'stage') return;
-    const link = found;
-    const told = await about(link).catch(e => ({ no: e.code }));
-    if (isNew() || found !== link) return;
-    known = told;
-    if (told.link) found = told.link; // a short one, resolved
-    draw(state);
+  // What was found before stays until the next answer is here.
+  async function find() {
+    const text = field.value.trim(), mineNow = ++asked;
+    if (!text) { list.replaceChildren(); put(nothing, ''); searchFace.classList.remove('loading'); return; }
+    searchFace.classList.add('loading');
+    let songs, failed = false;
+    try { songs = await linkIn(text) || await (await finder()).search(text); } catch (e) { if (e.name === 'AbortError') return; failed = true; }
+    if (mineNow !== asked) return; // typed on meanwhile
+    searchFace.classList.remove('loading');
+    if (failed) { put(nothing, 'The search does not answer right now.'); list.replaceChildren(); return; }
+    // The same songs again, one letter later: a finger may be on one of them right now.
+    const found = songs.map(s => s.id).join('\n');
+    if (!found || found !== list.dataset.found || !list.children.length) {
+      list.replaceChildren(...songs.map(songRow));
+      list.scrollTop = 0;
+      list.dataset.found = found;
+    }
+    put(nothing, songs.length ? '' : `Nothing found for “${text}”. You can also paste a link.`);
   }
 
-  const service = h('h3');
-  const where = h('span');
-  const whereShape = deviceShape('laptop');
-  const song = h('p', { class: 'ps-song' });
-  const goWords = h('b');
-  const goSub = h('small');
-  const go = h('button', { class: 'ps-go', type: 'button', onclick: play }, goWords, goSub);
-  const alone = h('button', { class: 'ps-other', type: 'button', onclick: reset }, 'Play own files or radio');
-  const linkFace = h('div', { class: 'ps-face ps-found' }, service, song, h('p', { class: 'ps-where', 'aria-live': 'polite' }, whereShape, where),
-    h('div', { class: 'ps-do' }, go, alone));
-
-  // Where the link can play: here, on a computer in the room, or nowhere yet. An open player window comes first: it plays
-  // without a question. A page that nobody else may play is shared as a tab, on this computer or not at all.
-  function placeFor(link) {
-    const me = state.devices.find(d => d.self) || { kind: state.kind };
-    if (link.needs === 'any') return { on: me, by: 'link' };
-    if (link.needs === 'tab') return { on: canTab() ? me : null, by: 'tab' };
-    const other = computerFor(state);
-    if (state.can.stage && (state.stage === 'open' || other?.stage !== 'open')) return { on: me, by: 'stage' };
-    return other ? { on: other, by: 'wish' } : { on: null };
+  // A pasted link is a result like any other, the only one.
+  async function linkIn(text) {
+    if (!/\S[.:]\S/.test(text)) return null;
+    const [{ parseLink }, { about }] = await Promise.all([import('../stage/link.js'), import('../stage/about.js')]);
+    let link = parseLink(text);
+    if (!link) return null;
+    let told = {};
+    if (link.needs === 'stage') {
+      try { told = await about(link); } catch (e) { return [{ title: e.code === 'link-short' ? 'This link is too short' : 'Nobody can play this link', artist: link.name, sources: [link.service], no: e.code }]; }
+      link = told.link || link;
+    }
+    return [{ title: told.title || link.name, artist: told.title ? told.artist : '', cover: told.picture, sources: [link.service], link }];
   }
+
+  function songRow(song) {
+    const { title, artist, cover, ms, sources = [] } = song;
+    const picture = h('span', { class: 'ps-cover' }, icon('file', 26), cover && h('img', { src: cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }));
+    return h('li', {}, h('button', { type: 'button', onclick: () => tapped(song) }, picture,
+      h('span', { class: 'ps-name' }, h('b', {}, title), h('span', {}, artist)),
+      mark(sources[0]), h('span', { class: 'num' }, ms ? clockTime(ms) : '')));
+  }
+
+  function tapped(song) {
+    const { link } = song;
+    if (song.no) { fail({ code: song.no }); return; }
+    if (link?.needs === 'tab') { if (canTab()) tab(); else fail({ code: 'only-there' }); return; }
+    if (link?.needs === 'any') { run(() => mine.choose('link', { link: link.url, title: song.title }), song); return; }
+    if (!song.alone && !state.can.stage && !computerFor(state)) { fail({ code: 'nobody' }); return; }
+    run(() => (link ? mine.wish(link.url, song.title) : mine.song(async () => (await finder()).play(song))), song);
+  }
+
   const canTab = () => state.can.tab && state.can.tabMute;
 
-  function play() {
-    const { on, by } = placeFor(found);
-    if (!on) invite();
-    else if (by === 'wish') mine.wish(found.url);
-    else if (by === 'tab') run(() => mine.choose('tab', { link: found.url }));
-    else run(() => mine.choose(by, { link: found.url }));
-  }
-
-  // No computer here yet: this is how the room gets onto one. The button turns into "Play" when it has arrived.
+  // No computer here yet: this is how the room gets onto one.
   let copied = false;
   async function invite() {
     const url = state.link || location.href;
     if (navigator.share) { navigator.share({ title: 'Unison', url }).catch(() => {}); return; }
     copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
-    draw(state);
+    drawTrouble({ code: 'nobody' });
   }
 
-  const NO = {
-    'link-refused': 'Its owner lets no other page play it. Try another one.',
-    'link-gone': 'There is nothing to play. It may be private or deleted.',
-    'link-short': 'This short link does not say what is behind it. Open it once and copy the long address.',
-  };
-  // [what stands large, the line under it]
-  function nameIt() {
-    const { title = '', artist = '' } = known || {};
-    if (found.service !== 'sound') return [found.name, title.includes(artist) ? title : `${title}, ${artist}`]; // many titles begin with it
-    return [found.kind === 'station' ? 'Radio' : 'Sound', found.name];
-  }
-  // Where it plays, or what is missing for that. As few words as will do.
-  function placeIt({ on, by }) {
-    const { wish, stage, room } = state;
-    if (known?.no) return NO[known.no] || 'Nobody can play this link.';
-    if (by === 'tab') {
-      return on ? 'Open it in another tab and press play there. Then pick that tab.'
-        : 'Only its own page plays this. Open it on a computer with Chrome and share the tab from there.';
-    }
-    if (!on) return `This needs a computer with Chrome in the room, code ${room.slice(0, 3)}\u00A0${room.slice(3)}.`;
-    if (wish?.state === 'asks' || slow) return `Press Play on ${wish.on}.`;
-    if (by === 'wish') return `Plays through ${on.name}, on all devices.`;
-    if (by === 'stage' && stage !== 'open') return stage === 'opening' ? 'Press Allow in the small window.' : askLine;
-    return `Plays from ${thisDevice(state)}, on all devices.`;
-  }
-
-  function drawLink() {
-    hide(go, !found || !!known?.no);
-    hide(whereShape, true);
-    hide(alone, true);
-    linkFace.classList.remove('asks');
-    if (!found) {
-      put(service, 'No link');
-      put(song, '');
-      put(where, 'Copy the whole address of a song, a video or a radio stream.');
-      return;
-    }
-    const place = placeFor(found), { on, by } = place, { wish } = state;
-    const waits = wish?.state === 'asks' || slow, isSent = wish?.state === 'sent' || waits;
-    const [large, line] = nameIt();
-    put(service, large);
-    service.classList.toggle('long', large.length > 11);
-    put(song, line);
-    put(where, placeIt(place));
-    linkFace.classList.toggle('asks', waits);
-    if (on && !known?.no) { whereShape.className = `shape shape-${on.kind}`; hide(whereShape, false); }
-    hide(alone, !!on && !known?.no);
-    // The player window waits for a click of its own, or for one here.
-    const asksAgain = busy && by === 'stage' && state.stage === 'opening';
-    go.disabled = isSent || (busy && !asksAgain);
-    put(goWords, !on ? copied ? 'Link copied' : navigator.share ? 'Send the room’s link' : 'Copy the room’s link'
-      : waits ? `Waiting for ${wish.on}` : isSent ? `Asking ${wish.on}` : asksAgain ? 'Ask again' : busy ? 'Starting' : by === 'tab' ? 'Pick that tab' : 'Play');
-    const from = on ? takesOver() : '';
-    put(goSub, from);
-    hide(goSub, !from);
-  }
-
-  const takesOver = () => {
-    const who = whoPlays(state);
-    return who && !who.self ? `Takes over from ${who.name}` : '';
-  };
-
-  // ---------------------------------------------------------------- the ways
+  // ---------------------------------------------------------------- files, radio, microphone, beat
 
   const picker = h('input', {
     type: 'file', multiple: true, accept: 'audio/*,video/*', hidden: true,
     onchange() { if (picker.files.length) files([...picker.files]); picker.value = ''; },
   });
-  const files = list => run(() => mine.choose('file', { file: list[0], files: list }));
+  const files = given => run(() => mine.choose('file', { file: given[0], files: given }));
+  const tab = () => run(() => mine.choose('tab'));
 
   const way = (id, name, words, act) => h('button', { type: 'button', 'data-pick': id, onclick: act }, icon(id, 30), h('b', {}, name), h('span', {}, words));
-  const ways = {
-    tab: way('tab', 'A browser tab', 'Spotify with your own account, or anything else', () => run(() => mine.choose('tab'))),
-    file: way('file', 'Own files', 'Songs or a film', () => picker.click()),
-    radio: way('radio', 'Radio', STATIONS.slice(0, 2).map(s => s.name).join(', '), () => { show('radio'); radioFace.querySelector('button').focus(); }),
-    mic: way('mic', 'Microphone or line-in', 'A record player, an instrument', () => run(() => mine.choose('mic'))),
-    test: way('test', 'Test beat', 'Is everybody together?', () => run(() => mine.choose('test'))),
-  };
-  const waysFace = h('div', { class: 'ps-face ps-ways' }, Object.values(ways));
+  const micWay = way('mic', 'Microphone or line-in', 'A record player, an instrument', () => run(() => mine.choose('mic')));
+  const waysFace = h('div', { class: 'ps-face ps-ways' },
+    way('file', 'Own files', 'Songs or a film', () => picker.click()),
+    way('radio', 'Radio', STATIONS.slice(0, 2).map(s => s.name).join(', '), () => radio()),
+    micWay,
+    way('test', 'Test beat', 'Is everybody together?', () => run(() => mine.choose('test'))));
 
   const radioFace = h('div', { class: 'ps-face ps-ways ps-radio' }, STATIONS.map(({ name, about, url }) =>
-    h('button', { type: 'button', onclick: () => run(() => mine.choose('link', { link: url, title: name })) }, h('b', {}, name), h('span', {}, about))));
+    h('button', { type: 'button', onclick: () => run(() => mine.choose('link', { link: url, title: name }), { title: name }) }, h('b', {}, name), h('span', {}, about))));
 
   // ---------------------------------------------------------------- what went wrong
 
   const wrongTitle = h('h3');
   const wrongText = h('p');
   const wrongDo = h('button', { class: 'ps-go', type: 'button' }, h('b'));
-  const troubleFace = h('div', { class: 'ps-face ps-found', role: 'alert' }, wrongTitle, wrongText, wrongDo);
+  const wrongElse = h('button', { class: 'ps-other', type: 'button' });
+  const troubleFace = h('div', { class: 'ps-face ps-found', role: 'alert' }, wrongTitle, wrongText, h('div', { class: 'ps-do' }, wrongDo, wrongElse));
   const again = label => [label, retry && (() => run(retry))];
   const pickFiles = label => [label, () => picker.click()];
-  const other = ['Something else', () => reset()];
+  const other = ['Another song', () => search()];
   const TROUBLE = {
-    'capture-denied': e => e.system
-      ? ['Chrome is not allowed to', 'Allow it to record the screen in the settings of this computer, then try again.', again('Try again')]
-      : ['Nothing was shared', 'Pick the tab with the music in Chrome’s window, then press Share.', again('Try again')],
+    'capture-denied': () => ['Chrome is not allowed to', 'Allow it to record the screen in the settings of this computer, then try again.', again('Try again')],
     'no-audio': () => ['There was no sound', 'Switch on “Also share tab audio” in Chrome’s window, then press Share.', again('Share again')],
     'not-a-tab': () => ['That was not a tab', 'Only a tab can be held back until everybody plays it. Spotify works in one too: open.spotify.com.', again('Pick a tab')],
+    nobody: () => ['Almost', `Songs play through a computer. Open this room on one, in Chrome, with the code ${state.room.slice(0, 3)}\u00A0${state.room.slice(3)}.`,
+      [copied ? 'Link copied' : 'Send it the link', invite], ['Own files or radio', () => show('ways')]],
+    'only-there': () => ['Not from here', 'Only its own page plays this. Open it on a computer and press “Play a tab” there.', other],
+    'song-nowhere': () => ['Not this one', 'Its owner lets no other page play it. Another version may do.', other],
+    'no-answer': () => ['No answer', 'The computer in the room does not answer. Is it asleep?', again('Try again')],
+    'search-failed': () => ['No answer', 'The search does not answer right now.', ['Try again', () => search()], ['Radio', () => radio()]],
     'capture-unsupported': () => ['Not in this browser', 'Chrome and Edge on a computer can pass the sound of a tab on.', pickFiles('Play own files')],
     'mic-denied': () => ['The microphone is blocked', 'Allow it in the browser, next to the address, then try again.', again('Try again')],
     'mic-missing': () => ['No microphone found', 'Plug one in, or a cable into the line input.', again('Try again')],
     'stage-blocked': () => ['One more click', 'The browser did not open the player window.', again('Play')],
     'stage-closed': () => ['The player window is closed', 'It has to stay open. Behind other windows is fine.', again('Open it again')],
     'link-failed': () => ['It did not start', 'The service does not answer right now.', again('Try again')],
-    'link-short': () => ['Too short', NO['link-short'], other],
+    'link-short': () => ['Too short', 'This short link does not say what is behind it. Open it once and copy the long address.', other],
     'not-for-stage': () => ['No player for this', 'Open it in a tab, press play there, then pick that tab.', ['Pick that tab', () => run(() => mine.choose('tab'))]],
     preview: e => ['Only a preview', e.message, ['Pick a tab', () => run(() => mine.choose('tab'))]],
     'link-refused': () => ['Not allowed', 'Its owner lets no other page play it. Try another one.', other],
@@ -217,116 +163,137 @@ export function createPlaySheet({ session, mine }) {
     'file-unsupported': () => ['This file does not play', 'MP3, M4A, WAV, FLAC and MP4 work everywhere.', pickFiles('Pick another')],
   };
   function drawTrouble(e) {
-    const [name, words, [label, act]] = (TROUBLE[e.code] || (() => ['That did not work', e.message || 'Try it once more.', again('Try again')]))(e);
+    const [name, words, [label, act], second] = (TROUBLE[e.code] || (() => ['That did not work', e.message || 'Try it once more.', again('Try again')]))(e);
     put(wrongTitle, name);
     put(wrongText, words);
     put(wrongDo.firstChild, label);
     wrongDo.onclick = act;
     hide(wrongDo, !act);
+    hide(wrongElse, !second);
+    if (second) { put(wrongElse, second[0]); wrongElse.onclick = second[1]; }
+  }
+  function fail(e) {
+    waiting = null;
+    drawTrouble(e);
+    show('trouble');
+    open();
+    redraw();
   }
 
   // ---------------------------------------------------------------- the sheet
 
-  const takes = h('p', { class: 'ps-takes' });
+  const heading = h('h2', { tabindex: -1 });
   const away = h('button', { class: 'ps-round', type: 'button', onclick: leave });
-  const faces = { ways: waysFace, link: linkFace, radio: radioFace, trouble: troubleFace };
-  const body = h('div', { class: 'ps' },
-    h('header', {}, h('div', {}, h('h2', { tabindex: -1 }, 'Play from here'), takes), away),
-    form, h('div', { class: 'ps-body' }, Object.values(faces)), picker);
+  const faces = { search: searchFace, ways: waysFace, radio: radioFace, trouble: troubleFace };
+  const body = h('div', { class: 'ps' }, h('header', {}, heading, form, away), h('div', { class: 'ps-body' }, Object.values(faces)), picker);
   const el = h('dialog', {
-    class: 'ps-sheet', 'aria-label': 'Play something from here',
+    class: 'ps-sheet', 'aria-label': 'Play something',
     onclick(e) { if (e.target === el) close(); },
     oncancel(e) { e.preventDefault(); leave(); },
   }, body);
 
+  let from = ''; // the face the radio was opened from
   function show(next) {
-    if (next === face) return;
+    if (next === 'radio') from = face === 'ways' && el.open ? 'ways' : '';
     face = next;
     for (const [name, box] of Object.entries(faces)) { box.classList.toggle('on', name === face); box.inert = name !== face; }
-    away.replaceChildren(icon(inside() ? 'back' : 'close', 26));
-    away.setAttribute('aria-label', inside() ? 'Back' : 'Close');
+    body.dataset.face = face;
+    hide(form, face !== 'search');
+    hide(heading, face === 'search');
+    put(heading, { ways: 'Play from here', radio: 'Radio' }[face] || '');
+    const inside = face === 'radio' && from;
+    away.replaceChildren(icon(inside ? 'back' : 'close', 26));
+    away.setAttribute('aria-label', inside ? 'Back' : 'Close');
   }
-  // One step back from the radio and from what went wrong, out of the sheet from everywhere else.
-  const inside = () => face === 'radio' || face === 'trouble';
-  function leave() { if (inside()) reset(); else close(); }
-  function reset() {
-    field.value = '';
-    found = known = null;
-    if (state.error) session.dismissError();
-    show('ways');
-    draw(state);
-  }
+  function leave() { if (face === 'radio' && from) show('ways'); else close(); }
 
   function open() {
-    if (el.open) return;
-    if (!state.error) reset();
-    el.showModal();
-    el.querySelector('h2').focus({ preventScroll: true }); // not the field: on a phone that would bring the keyboard up
+    if (!el.open) { el.showModal(); heading.focus({ preventScroll: true }); }
     draw(state);
   }
   function close() {
     if (state.error) session.dismissError();
     if (el.open) el.close();
   }
+  // The keyboard comes up only while the tap is still being handled. What was found the last time is still there.
+  function search() { show('search'); open(); field.focus(); field.select(); finder().catch(() => {}); }
+  function more() { show('ways'); open(); }
+  function radio() { show('radio'); open(); }
 
-  // Straight from the click: choosing a tab, a file or the microphone needs one.
+  // The keyboard of a phone covers the page without telling its layout.
+  const screenLeft = () => el.style.setProperty('--tall', `${Math.round(visualViewport.height)}px`);
+  if (window.visualViewport) { visualViewport.addEventListener('resize', screenLeft); screenLeft(); }
+
+  // Straight from the click: choosing a tab, a file or the microphone needs one. `song` = its name can be shown at once, so
+  // the sheet goes away and the slab says that it is coming.
   let runs = 0;
-  async function run(start) {
+  async function run(start, song = null) {
     const mineNow = ++runs;
-    retry = start;
+    retry = () => run(start, song);
     busy = true;
-    if (state.error) { session.dismissError(); show(found ? 'link' : 'ways'); }
+    waiting = song && { title: song.title, on: '' };
+    if (song) close();
+    if (state.error) session.dismissError();
     draw(session.state);
-    try { await start(); } catch { /* the session says it in state.error */ }
+    redraw();
+    let thrown = null;
+    try { await start(); } catch (e) { thrown = e; }
     if (mineNow !== runs) return; // pressed once more meanwhile: that one decides
     busy = false;
     state = session.state;
-    if (state.error?.code === 'replaced') { session.dismissError(); state = session.state; } // somebody was faster, that is no trouble
-    if (!state.error) close(); else { drawTrouble(state.error); show('trouble'); if (!el.open) open(); }
-    draw(state);
+    // The finder says so when the computer is silent, the session when nobody hears this device.
+    const error = state.error || (thrown?.code === 'not-heard' ? { code: 'no-answer' } : thrown);
+    if (isNone(error)) { waiting = null; if (state.error) session.dismissError(); }
+    else if (error) { fail(error); return; }
+    else if (!song) close();
+    draw(session.state);
+    redraw();
   }
 
   function preview() {
     const isSpotify = /spotify/.test(state.wish?.link || mine.link || '');
-    open();
-    drawTrouble({ code: 'preview', message: isSpotify ? 'For whole songs pick a tab with open.spotify.com.' : 'For whole songs pick a tab where you are logged in.' });
-    show('trouble');
+    fail({ code: 'preview', message: isSpotify ? 'For whole songs pick a tab with open.spotify.com.' : 'For whole songs pick a tab where you are logged in.' });
   }
 
-  let shown = {};
+  // Somebody else was faster, or this person thought better of it: no trouble at all.
+  const isNone = e => e?.code === 'replaced' || (e?.code === 'capture-denied' && !e.system);
+  let shownError = null;
   function draw(next) {
-    const was = state;
     state = next;
-    if (state.error && state.error.code !== 'replaced' && state.error !== shown.error && state.phase !== 'error' && !busy) {
-      drawTrouble(state.error);
-      show('trouble');
-      open();
-    }
-    shown.error = state.error;
+    const { wish, error } = state;
+    if (error && !isNone(error) && error !== shownError && state.phase !== 'error' && !busy) { shownError = error; fail(error); return; }
+    shownError = error;
 
-    // Somebody else's computer: it answers by the wish.
-    const { wish } = state;
-    if (wish?.state === 'sent' && !asking) asking = setTimeout(() => { slow = true; draw(state); }, ASKING_LONG);
-    if (wish?.state !== 'sent' && asking) { clearTimeout(asking); asking = 0; slow = false; }
-    if (el.open && ['sent', 'asks'].includes(was.wish?.state) && wish?.state === 'playing') close();
-    if (el.open && wish?.state === 'failed' && was.wish?.state !== 'failed') {
-      retry = () => mine.wish(wish.link);
-      drawTrouble({ message: `${wish.on} could not play this link.` });
-      show('trouble');
+    // A song goes to a computer, and the wish says what became of it.
+    if (waiting) {
+      waiting.on = wish?.state === 'asks' ? wish.on : '';
+      // While it is busy the finder may still try another video.
+      if (!busy && ['nobody', 'failed'].includes(wish?.state)) { fail({ code: wish.state === 'nobody' ? 'nobody' : 'link-failed' }); return; }
+      if (!busy && !['sent', 'asks'].includes(wish?.state)) waiting = null;
     }
     if (!el.open) return;
-
     const me = state.devices.find(d => d.self);
     el.style.setProperty('--device', me?.color || state.color);
-    put(takes, takesOver() || 'Everybody in the room hears it');
-    hide(ways.tab, !canTab());
-    hide(ways.mic, !state.can.mic);
+    hide(micWay, !state.can.mic);
     body.toggleAttribute('data-busy', busy);
-    paste.replaceChildren(field.value ? 'Clear' : 'Paste');
-    hide(paste, !field.value && !navigator.clipboard?.readText);
-    drawLink();
   }
 
   show('ways');
-  return { el, open, close, draw, run, files, preview };
+  return {
+    el, draw, close, search, more, radio, tab, run, files, preview, pick: () => picker.click(),
+    get waiting() { return waiting; },
+    destroy() { window.visualViewport?.removeEventListener('resize', screenLeft); },
+  };
+}
+
+// Where a song comes from, as small as it matters.
+const MARKS = {
+  spotify: ['Spotify', '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7 9.300c3.600-1 7.200-.7 10.200.9M7.500 12.400c3-.8 5.900-.5 8.400.8M8 15.300c2.400-.6 4.600-.4 6.600.6" fill="none" stroke="var(--device)" stroke-width="1.700" stroke-linecap="round"/>'],
+  soundcloud: ['SoundCloud', '<path d="M2.500 13.500v3M5 12v4.500M7.500 10.500v6M10 8.500v8" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" fill="none"/><path d="M12 7.600a5 5 0 0 1 6.300 3.700 2.700 2.700 0 1 1 .7 5.300H12z" fill="currentColor"/>'],
+  audius: ['Audius', '<path d="M12 4 21 19.500h-5.200L12 12.600l-3.800 6.900H3z" fill="currentColor"/>'],
+  youtube: ['YouTube', '<rect x="1.500" y="5" width="21" height="14.500" rx="4.200" fill="currentColor"/><path d="m10 9.200 5.400 3L10 15.300z" fill="var(--device)"/>'],
+};
+function mark(service) {
+  const [name, art] = MARKS[service] || [];
+  return h('span', { class: 'ps-mark', ...(name && { role: 'img', 'aria-label': `from ${name}` }), html: name ? `<svg width="20" height="20" viewBox="0 0 24 24">${art}</svg>` : '' });
 }

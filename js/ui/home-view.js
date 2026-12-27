@@ -1,6 +1,8 @@
-// The first page: what this is in one glance, and the two ways in.
+// The first page of a phone that comes without a code: type the one that stands on the computer, or open a room here. On a
+// computer there is nothing to choose: its room is open at once.
 import { CODE_LENGTH, COLORS, cleanCode, isCode } from '../config.js';
 import { h } from './bits.js';
+import { deviceKind } from './platform.js';
 
 // The devices lying around in the dark. They start out of step and fall into unison: that is the whole idea.
 const DEVICES = [
@@ -21,17 +23,11 @@ export function codeFrom(text) {
   return cleanCode(hash >= 0 ? text.slice(hash + 1) : text);
 }
 
-export function mountHome(root, { host, join }) {
-  const lit = DEVICES.map(d => {
-    const el = h('div', { class: `hm-dev hm-${d.kind}`, style: `--device:${COLORS.find(c => c.id === d.color).hex}` },
-      h('div', { class: 'hm-halo' }), h('div', { class: 'hm-body' }, h('div', { class: 'hm-screen' })));
-    return { el, halo: el.children[0], screen: el.querySelector('.hm-screen'), phase: d.phase };
-  });
-
+// Six places for a code. join(code) is called as soon as it is complete.
+export function codeField(join) {
   const cells = Array.from({ length: CODE_LENGTH }, () => h('span'));
   const note = h('p', { class: 'hm-note', id: 'hm-note', 'aria-live': 'polite' });
   let joining = 0;
-
   const input = h('input', {
     type: 'text', 'aria-label': 'Code of the room', 'aria-describedby': 'hm-note',
     autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go',
@@ -50,21 +46,35 @@ export function mountHome(root, { host, join }) {
       if (isCode(code)) joining = setTimeout(join, 180, code);
     },
   });
-
-  const enter = h('section', { class: 'hm-way hm-join' },
-    h('h2', {}, 'Join one with its code'),
-    h('label', { class: 'hm-code' }, input, h('span', { class: 'hm-cells', 'aria-hidden': 'true' }, cells)),
-    note);
   cells[0].classList.add('next');
+  return {
+    el: h('div', { class: 'hm-field' }, h('label', { class: 'hm-code' }, input, h('span', { class: 'hm-cells', 'aria-hidden': 'true' }, cells)), note),
+    focus: () => input.focus(),
+    stop: () => clearTimeout(joining),
+  };
+}
 
+export function mountHome(root, { host, join }) {
+  if (['laptop', 'desktop'].includes(deviceKind())) {
+    host();
+    return { destroy() {} };
+  }
+  const lit = DEVICES.map(d => {
+    const el = h('div', { class: `hm-dev hm-${d.kind}`, style: `--device:${COLORS.find(c => c.id === d.color).hex}` },
+      h('div', { class: 'hm-halo' }), h('div', { class: 'hm-body' }, h('div', { class: 'hm-screen' })));
+    return { el, halo: el.children[0], screen: el.querySelector('.hm-screen'), phase: d.phase };
+  });
+
+  const code = codeField(join);
+  const enter = h('section', { class: 'hm-way hm-join' }, h('h2', {}, 'Type the code of the room'), code.el);
   const open = h('section', { class: 'hm-way hm-open' },
-    h('button', { class: 'btn primary hm-go', type: 'button', onclick: () => host() }, 'Open a room'));
+    h('button', { class: 'btn hm-go', type: 'button', onclick: () => host() }, 'Open a room here'));
 
   const view = h('main', { class: 'hm' },
     h('div', { class: 'hm-scene', 'aria-hidden': 'true' }, lit.map(d => d.el)),
     h('p', { class: 'hm-mark' }, 'Unison'),
     h('h1', {}, 'Every phone around you, one big speaker.'),
-    h('div', { class: 'hm-ways' }, open, enter),
+    h('div', { class: 'hm-ways' }, enter, open),
     h('p', { class: 'hm-foot' }, 'Free, no app, no account.'));
   root.append(view);
 
@@ -88,7 +98,7 @@ export function mountHome(root, { host, join }) {
   return {
     destroy() {
       cancelAnimationFrame(raf);
-      clearTimeout(joining);
+      code.stop();
       view.remove();
     },
   };

@@ -9,6 +9,7 @@ import { now } from '../time.js';
 import { createStore, createLevels, remember, newId } from './store.js';
 import { abilities, buildEngine } from './engine.js';
 import { FAR, Rate } from './rate.js';
+import { createFinding } from './finding.js';
 import { share } from './holder.js';
 import { createHostSession } from './host.js';
 import { createLineUp } from './lineup.js';
@@ -50,7 +51,7 @@ export function createSatSession({ room }) {
     phase: 'ready', room, name: saved.name || suggestName(), kind, color: '#E9E6DF', colorId: 'chalk', hub: false,
     hostName: '', role: 'all', layout: 'party', gain: saved.gain ?? 1, muted: false, trim: saved.trim || 0, delay: 350,
     inSync: false, errorMs: 0, rtt: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0, codec: 'opus', path: 'direct',
-    others: 0, identify: 0, dataMB: 0, error: null, lineup: null, playing: null, source: null, wish: null, asked: null, stage: 'closed', devices: [], can, orphan: false,
+    others: 0, identify: 0, dataMB: 0, error: null, lineup: null, playing: null, source: null, wish: null, asked: null, stage: 'closed', devices: [], can, orphan: false, finds: false,
     tuned: saved.tunedIn === room, // how late a speaker is stays the same, but against whom was measured only there
   });
   const levels = createLevels();
@@ -180,10 +181,11 @@ export function createSatSession({ room }) {
       if (state === 'open') {
         const { name, gain, muted, trim, tuned } = store.state;
         unheardSince = 0;
-        link.send({ t: 'hello', v: VERSION, boot, name, kind, opus: canOpus, stage: stageWord(), gain, muted, trim, tuned, play: studio.offer() });
+        link.send({ t: 'hello', v: VERSION, boot, name, kind, opus: canOpus, stage: stageWord(), finds: finding.here, gain, muted, trim, tuned, play: studio.offer() });
         clock.start();
       } else {
         clock.stop();
+        finding.holds('hub', false);
         engine.silenced = false; // whoever wanted that cannot take it back any more
       }
       watchOver();
@@ -282,7 +284,7 @@ export function createSatSession({ room }) {
       name: me.name, color: me.color, colorId: me.colorId, role: me.role, gain: me.gain, muted: me.muted, trim: me.trim, tuned: me.tuned,
       errorMs: round(me.errorMs), bufferMs: round(me.bufferMs), outLatencyMs: round(me.outLatencyMs), needMs: round(me.needMs), lost: me.lost,
       rtt: 0, codec: me.codec, path: me.path, others: rest.filter(d => d.state !== 'away').length, delay: h.delay.ms, layout: h.layout,
-      playing: h.playing, source: h.source, wish: h.wish, asked: h.asked, stage: h.stage, error: h.error, lineup: h.lineup,
+      playing: h.playing, source: h.source, wish: h.wish, asked: h.asked, stage: h.stage, error: h.error, lineup: h.lineup, finds: h.finds,
     });
     if (name !== me.name || gain !== me.gain || trim !== me.trim || tuned !== me.tuned) save();
     const small = h.devices.map(({ id, self, name, kind, color, colorId, state, stage }) => ({ id, self, name, kind, color, colorId, state, stage }));
@@ -331,6 +333,17 @@ export function createSatSession({ room }) {
     store.set({ stage: is });
     link?.send({ t: 'stage', stage: stageWord() });
   });
+
+  // The search of songs on YouTube: with a key in this browser, else by whoever in the room has one.
+  const finding = createFinding({
+    send: (_, m) => link?.send(m),
+    onchange() {
+      if (host) return; // it has its own
+      store.set({ finds: finding.can });
+      if (linkState === 'open') link.send({ t: 'mine', finds: finding.here });
+    },
+  });
+  store.set({ finds: finding.can });
 
   // Returns whether it plays now.
   async function chooseSource(what, options = {}) {
@@ -404,6 +417,7 @@ export function createSatSession({ room }) {
       if (m.mix) mixNode.set(m.mix, { rampMs: 80 });
       if (m.v) hostVersion = m.v;
       if (m.live !== undefined) live = m.live;
+      if (m.finds !== undefined) finding.holds('hub', m.finds);
       if (m.hush !== undefined) hush = m.hush;
       if (m.room) keepRoom({ ...m.room });
       if (m.formats) { formats = m.formats; studio.want(formats); }
@@ -419,6 +433,8 @@ export function createSatSession({ room }) {
       if (studio.isOpen && studio.turn === m.n) endSource();
     } else if (m.t === 'transport') studio.press(m.action, m.value);
     else if (m.t === 'wish') chooseSource('stage', { link: m.link }).then(ok => link?.send({ t: 'wished', link: m.link, ok }));
+    else if (m.t === 'find') finding.asked('hub', m);
+    else if (m.t === 'found') finding.answered('hub', m);
     else if (m.t === 'chirp') player.playAt(m.kind ? chirp(m.kind) : unpackSamples(m.pcm), m.at);
     else if (m.t === 'lineup') begun?.(m.devices);
     else if (m.t === 'identify') store.set({ identify: store.state.identify + 1 });
@@ -498,6 +514,7 @@ export function createSatSession({ room }) {
       const isOpen = store.state.devices.some(d => d.stage === 'open' && !['away', 'waiting'].includes(d.state));
       if (can.stage && !isOpen) await chooseSource('stage', { link: what }); else link?.send({ t: 'wish', link: what, title });
     },
+    findVideo: song => (host ? host.findVideo(song) : finding.find(song)),
     transport(action, value) {
       if (host) host.transport(action, value);
       else if (engine?.studio.isOpen) engine.studio.press(action, value); else link?.send({ t: 'transport', action, value });
@@ -510,7 +527,7 @@ export function createSatSession({ room }) {
     setMuted(muted) { if (engine) engine.muted = muted; mine({ muted }); },
     setTrim(trim) { if (engine) engine.player.trim = trim; mine({ trim, tuned: false }); },
     setName(name) { if (name.trim()) { mine({ name: name.trim().slice(0, 40) }); showPlaying(); } },
-    destroy() { close('detached'); stage.close(); },
+    destroy() { close('detached'); stage.close(); finding.close(); },
   };
 }
 

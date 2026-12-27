@@ -18,6 +18,7 @@ async function open(path, width, height) {
   await page.goto('about:blank');
   await page.goto(`${l.url}/index.html${path}`);
   await page.waitForFunction(() => window.unison && document.querySelector('.lineup'));
+  if (width > 700) await page.click('.hv-soundgo');
   await page.evaluate(() => {
     window.called = [];
     const { unison } = window, all = ['lineUp', 'cancelLineUp', 'dismissLineUp', ...(unison.tune ? ['tune'] : [])];
@@ -29,28 +30,19 @@ async function open(path, width, height) {
 
 const run = { step: 'listening', done: 5000, total: 15_000, spreadMs: null, beforeMs: null, why: '' };
 
-test('with music it listens to that, in silence the devices click', async () => {
+test('one button, only where it can do something', async () => {
   await open('?mock&devices=3', 1440, 900);
-  assert.match(await words(), /Each one goes silent for a moment/, 'said beforehand');
-  await page.click('.lineup-go');
-  assert.deepEqual(await called(), ['lineUp']);
-  await set({ phase: 'paused' });
-  assert.match(await words(), /clicks/);
+  assert.match(await words(), /each one clicks in turn/, 'said beforehand');
   await page.click('.lineup-go');
   assert.deepEqual(await called(), ['tune']);
   await set({ devices: await page.evaluate(() => window.unison.state.devices.slice(0, 1)) });
   assert.equal((await button()).off, true);
-
   await open('?mock&phase=playing#K7MX2P', 390, 844);
-  await page.tap('.lineup-go');
-  assert.deepEqual(await called(), ['lineUp']);
-  await set({ phase: 'quiet' });
-  assert.equal((await button()).off, true);
-  assert.match(await words(), /Play something first/);
+  assert.equal(await page.$eval('.lineup', e => e.checkVisibility()), false);
 });
 
 test('says the measured number, also when nobody had to move, and what was in the way', async () => {
-  await open('?mock&phase=playing#K7MX2P', 390, 844);
+  await open('?mock&devices=3', 1440, 900);
   await set({ lineup: run });
   assert.equal((await button()).text, 'Listening');
   assert.equal(await page.$eval('.lineup-go > i', e => e.style.transform), 'scaleX(0.333)');

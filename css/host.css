@@ -47,7 +47,7 @@
 .hm-way { display: grid; gap: 14px; }
 .hm-way h2 { font-size: 22px; }
 .hm-go { min-height: 60px; width: 100%; font-size: var(--s-lead); }
-.hm-join { position: relative; }
+.hm-field { position: relative; }
 .hm-note { position: absolute; top: calc(100% + 8px); left: 0; right: 0; color: var(--text); }
 .hm-foot { margin-top: clamp(38px, 5vh, 52px); color: var(--text-2); }
 
@@ -110,13 +110,13 @@
 /* ------------------------------------------------------------------ room: the frame */
 .hv {
   --side: clamp(22px, 2.3vw, 44px);
-  --gap: clamp(24px, 2.8vw, 56px);
-  --left: clamp(228px, 18.4vw, 330px);
-  position: relative; height: 100dvh; min-height: 620px; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  /* As large as the window allows: it is scanned from the sofa. The code below it is just as wide. */
+  --qr: clamp(200px, min(33vw, 100dvh - 470px), 560px);
+  position: relative; height: 100dvh; min-height: 600px; display: grid; grid-template-rows: auto minmax(0, 1fr);
 }
 .hv-main {
-  display: grid; grid-template-columns: var(--left) minmax(0, 1fr) minmax(0, 1.08fr); column-gap: var(--gap);
-  padding: clamp(18px, 3vh, 32px) var(--side) clamp(16px, 2.4vh, 28px);
+  display: grid; grid-template-columns: calc(var(--qr) + 16px) minmax(0, 1fr); column-gap: clamp(28px, 4.6vw, 88px); min-height: 0;
+  padding: clamp(18px, 3.4vh, 36px) var(--side) clamp(14px, 2.2vh, 26px);
 }
 .hv-small { color: var(--text-2); font-size: 14px; }
 .hv-does { display: flex; gap: 8px; }
@@ -167,16 +167,17 @@
   .hv .keys-play { grid-column: 3; }
   .hv .keys-next { grid-column: 4; }
   .hv .keys-bar { grid-area: 2 / 1 / 3 / 6; margin: 0; width: clamp(220px, 24vw, 380px); }
-  .hv .now-acts { flex-wrap: wrap; width: clamp(270px, 23vw, 350px); margin-top: -32px; }
-  .hv .now-again { order: 0; }
-  .hv .now-go { order: -1; flex: 1 0 100%; min-height: 66px; padding: 0 12px; font-size: clamp(18px, 1.5vw, 22px); }
-  .hv .now-more, .hv .now-acts .hv-select { flex: 1 1 0; min-height: 46px; padding: 0 12px; border-radius: 14px; font-size: 16px; }
-  .hv .now-acts .hv-select { padding-right: 24px; border: 2px solid var(--ink); }
+  .hv .now-do { margin-top: -32px; }
+  .hv .now-do, .hv .now-quiet { width: clamp(270px, 25vw, 380px); min-width: 0; }
+  .hv .now-go, .hv .now-find { min-height: 72px; font-size: clamp(20px, 1.8vw, 27px); }
+  .hv .now-quiet { align-self: start; justify-content: flex-end; }
+  .hv .now-quiet .hv-select { flex: 1; min-width: 0; height: 38px; border: 2px solid var(--ink); font-size: 16px; }
 }
 
 /* ------------------------------------------------------------------ room: how to join */
+.hv-join { min-width: 0; }
 .hv-qr {
-  aspect-ratio: 1; padding: 7%; border-radius: var(--r-l); background: var(--panel); color: var(--bg);
+  width: var(--qr); aspect-ratio: 1; padding: calc(var(--qr) * .07); border-radius: calc(var(--qr) * .07); background: var(--panel); color: var(--bg);
   transition: opacity .3s;
 }
 .hv-qr.ready { background: var(--text); }
@@ -184,17 +185,25 @@
 .cut .hv-qr { opacity: .25; }
 .cut .hv-how { display: none; }
 .hv-code {
-  display: flex; justify-content: space-between; margin: 12px 2px 6px;
-  font-size: clamp(34px, 3.3vw, 60px); font-weight: 680; line-height: 1.1;
+  display: flex; justify-content: space-between; width: calc(var(--qr) - 6px); margin: 10px 3px 4px;
+  font-size: calc(var(--qr) * .185); font-weight: 700; line-height: 1.1;
 }
-.hv-how { color: var(--text-2); }
+.hv-how { color: var(--text-2); font-size: 17px; }
 .hv-how b { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
-.hv-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.hv-links .btn { min-height: 40px; padding: 0 12px; font-size: 14px; }
+.hv-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 30px; margin-top: 14px; white-space: nowrap; }
+.hv-links .hv-link { color: var(--text-2); }
+.hv-links .hv-link:hover { color: var(--text); }
+.hv-links .asking { padding: 2px 10px; border-radius: 6px; color: var(--bg); text-decoration: none; }
+.hv-elsewhere { display: flex; align-items: center; gap: 14px; margin-top: 10px; white-space: nowrap; }
+.hv-elsewhere .hm-field { flex: 0 1 300px; }
+.hv-elsewhere .hm-cells { gap: 5px; height: 46px; }
+.hv-elsewhere .hm-cells span { font-size: 22px; border-radius: 8px; }
+.hv-elsewhere .hm-note { top: auto; bottom: calc(100% + 6px); background: var(--bg); }
 .asking { background: var(--text) !important; color: var(--bg) !important; }
 
-/* ------------------------------------------------------------------ the rest: from above, lining up, delay */
-.hv-room { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 14px; }
+/* ------------------------------------------------------------------ behind "Sound": from above, lining up, delay */
+@container (max-width: 440px) { .hv-seg small { display: none; } .hv-seg span { padding: 11px 6px; } }
+.hv-room { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 14px; }
 .room-slot { position: relative; flex: 1; min-height: 0; }
 .room-slot.missing { display: grid; place-items: center; padding: 32px; border: 1px solid var(--line); border-radius: var(--r-l); color: var(--text-2); text-align: center; }
 /* The delay looks after itself. Who wants to change it opens it here, over the room, and nothing moves. */
@@ -208,34 +217,41 @@
 .hv-delaybox input[type=range] { display: block; margin: 10px 4px 0; width: calc(100% - 8px); }
 /* ------------------------------------------------------------------ room: who is here */
 @keyframes hv-wait { to { opacity: .25; } }
-.hv-devices { display: flex; flex-direction: column; min-height: 0; min-width: 0; --cols: 44px minmax(0, 1fr) clamp(118px, 11vw, 200px) 36px; }
-.surround .hv-devices { --cols: 44px minmax(0, 1fr) clamp(96px, 7.6vw, 130px) clamp(92px, 8.4vw, 160px) 36px; }
-.hv-verdict { min-height: 57px; margin-bottom: 14px; }
-.hv-count { font-size: var(--s-title); font-weight: 650; }
-.hv-stage { margin-top: 5px; color: var(--text-2); }
+.hv-devices { display: flex; flex-direction: column; min-height: 0; min-width: 0; --cols: 52px minmax(0, 1fr) clamp(130px, 17vw, 300px); }
+.sound .hv-devices { --cols: 52px minmax(0, 1fr) clamp(120px, 15vw, 260px) 36px; }
+.sound.surround .hv-devices { --cols: 52px minmax(0, 1fr) clamp(104px, 9vw, 140px) clamp(100px, 11vw, 200px) 36px; }
+.hv-count { margin-bottom: 16px; font-size: clamp(26px, 2.5vw, 40px); font-weight: 690; letter-spacing: -.035em; }
+.hv-devices > .lineup { flex: none; margin-top: 18px; }
+.hv-sound { flex: none; display: flex; align-items: center; gap: 22px; min-height: 52px; margin-top: auto; padding-top: 10px; }
+.hv-soundgo { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-left: -12px; padding: 0 12px; border: 0; border-radius: 12px; background: none; font-size: 18px; font-weight: 640; letter-spacing: -.015em; }
+.hv-soundgo:hover { background: var(--raised); }
+.hv-soundgo .ico { transition: transform .2s var(--ease); }
+.hv-soundgo[aria-expanded=true] .ico { transform: rotate(180deg); }
+.hv-sound p { min-width: 0; color: var(--text-2); font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hv:not(.sound) .hv-more { display: none; }
 
 .hv-row { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 10px; }
 .c-role { display: none; }
-.surround .c-role { display: block; }
+.sound.surround .c-role { display: block; }
 .c-vol { display: flex; align-items: center; min-width: 0; }
 .c-name { min-width: 0; }
 
 .hv-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0 -10px; padding: 0 10px; list-style: none; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .hv-list li { border-top: 1px solid var(--line); }
 .hv-list li:last-child { border-bottom: 1px solid var(--line); }
-.hv-list .hv-row { min-height: 68px; }
+.hv-list .hv-row { min-height: 74px; }
 .hv-list li.selected { background: var(--panel); box-shadow: -10px 0 var(--panel), 10px 0 var(--panel); }
 .hv-find:disabled { cursor: default; }
 .hv-find { padding: 0; border: 0; background: none; border-radius: var(--r-s); }
 .hv-find:active .shape { transform: scale(.92); }
 .hv-name, .hv-rename {
   display: block; max-width: 100%; margin-left: -6px; padding: 1px 6px; border: 0; border-radius: 6px; background: none;
-  font-size: 17px; font-weight: 600; letter-spacing: -.01em; text-align: left;
+  font-size: 20px; font-weight: 640; letter-spacing: -.02em; text-align: left;
 }
 .hv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hv-name:hover { background: var(--raised); }
 .hv-rename { width: calc(100% + 6px); background: var(--raised); outline: 1px solid var(--device); }
-.hv-state { display: flex; align-items: flex-start; gap: 7px; color: var(--text-2); font-size: 14px; line-height: 1.25; }
+.hv-state { display: flex; align-items: flex-start; gap: 7px; color: var(--text-2); font-size: 16px; line-height: 1.2; }
 .hv-state > span:last-child { min-width: 0; }
 /* Four small bars: they move only where sound really comes out. */
 .hv-ears { flex: none; display: flex; align-items: flex-end; gap: 2px; width: 22px; height: 14px; margin-top: 1px; }
@@ -276,73 +292,62 @@
 
 /* ------------------------------------------------------------------ narrower */
 @media (max-height: 760px) and (min-width: 1000px) {
+  .hv { --qr: clamp(200px, min(33vw, 100dvh - 410px), 560px); }
   .hv .now { height: 176px; padding-top: 46px; }
   .hv .now canvas { height: 34px; }
-  .hv .now-acts { margin-top: -30px; }
-  .hv .now-go { min-height: 56px; }
-  .hv .now-more { min-height: 42px; }
+  .hv .now-do { margin-top: -28px; }
+  .hv .now-go, .hv .now-find { min-height: 62px; }
   .hv .now-title:not(.long) { font-size: min(4.7vw, 54px); }
-  /* The picture of the room gives way first when something needs its place. */
   .room-slot .room { min-height: 200px; }
-  .hv-list .hv-row { min-height: 58px; }
-  .hv-verdict { margin-bottom: 8px; }
-  .hv-stage { margin-top: 2px; }
-  .cut .hv-qr { width: 68%; }
+  .hv-list .hv-row { min-height: 62px; }
+  .hv-count { margin-bottom: 10px; }
+  .hv-sound { padding-top: 6px; }
 }
 /* Not enough width for the place and the volume side by side: one above the other, so the names stay readable. */
-@media (min-width: 1000px) and (max-width: 1399px) {
-  .surround .hv-devices { --cols: 44px minmax(0, 1fr) 128px 36px; }
-  .surround .hv-list .hv-row { padding: 6px 0; }
-  .surround .hv-list .hv-row > * { grid-row: 1 / 3; }
-  .surround .hv-list .c-role { grid-area: 1 / 3; }
-  .surround .hv-list .c-vol { grid-area: 2 / 3; height: 30px; }
-  .surround .hv-list .hv-select { height: 30px; }
-}
-@media (max-width: 1420px) {
-  .hv-links { gap: 5px; }
-  .hv-links .btn { padding: 0 8px; }
-}
-@media (max-width: 1240px) {
-  .hv-seg span { padding: 8px 0; }
-  .hv-seg small { font-size: 13px; letter-spacing: -.01em; }
-  .hv-count { font-size: 24px; }
-  .hv .lineup .btn { padding: 0 12px; font-size: 14px; }
-
-}
-@media (max-width: 999px) {
-  .hv { height: auto; min-height: 100dvh; --left: 240px; }
-  .hv-main { grid-template-columns: var(--left) minmax(0, 1fr); row-gap: 32px; align-content: start; }
-  .hv-room { grid-column: 1 / -1; }
-  .hv .hv-devices { --cols: 44px minmax(0, 1fr) 150px 36px; }
-  .hv.surround .hv-devices { --cols: 44px minmax(0, 1fr) 112px 110px 36px; }
-  .room-slot { flex: none; height: min(56vw, 500px); }
-  .hv-list { overflow: visible; }
+@media (min-width: 1000px) and (max-width: 1300px) {
+  .sound.surround .hv-devices { --cols: 52px minmax(0, 1fr) 150px 36px; }
+  .sound.surround .hv-list .hv-row { padding: 6px 0; }
+  .sound.surround .hv-list .hv-row > * { grid-row: 1 / 3; }
+  .sound.surround .hv-list .c-role { grid-area: 1 / 3; }
+  .sound.surround .hv-list .c-vol { grid-area: 2 / 3; height: 30px; }
+  .sound.surround .hv-list .hv-select { height: 30px; }
 }
 @media (min-width: 641px) and (max-width: 999px) {
-  .hv .now-acts { width: 270px; }
-  .hv .keys-bar { width: 190px; }
+  .hv { --qr: 300px; height: auto; min-height: 100dvh; }
+  .hv-main { grid-template-columns: 300px minmax(0, 1fr); align-content: start; }
+  .sound .hv-main { grid-template-columns: minmax(0, 1fr); row-gap: 28px; }
+  .hv .hv-devices { --cols: 52px minmax(0, 1fr) 120px; }
+  .hv.sound .hv-devices { --cols: 52px minmax(0, 1fr) 220px 36px; }
+  .hv.sound.surround .hv-devices { --cols: 52px minmax(0, 1fr) 140px 200px 36px; }
+  .room-slot { flex: none; height: min(56vw, 500px); }
+  .hv-list { overflow: visible; }
+  .hv-sound { flex-wrap: wrap; }
+  .hv-sound p { white-space: normal; }
+  .hv .now-do, .hv .now-quiet { width: 260px; }
+  .hv .keys-bar { width: 170px; }
 }
 /* A phone that opened the room: everything in one column, and the slab stays under the thumb. */
 @media (max-width: 640px) {
-  .hv { display: block; padding: 0 0 220px; }
+  .hv { --qr: min(62vw, 100dvh - 470px); display: block; height: auto; padding: 0 0 270px; }
   .hv-mark, .hv[data-who] .hv-mark { position: static; margin: 12px var(--side) 0; color: var(--text); }
   .hv .now { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; grid-template-columns: minmax(0, 1fr) auto auto; }
   /* There are no controls to open here, so the position lies on the slab, in a row of its own. */
   .hv .now .keys { display: contents; }
-  .hv .now-acts { flex-wrap: wrap; }
-  .hv .now-go { flex: 1 0 180px; }
-  .hv .taken .now-go, .hv .taken .now-again { flex: 1 0 0; }
   .hv .now .keys-bar { display: grid; grid-column: 1 / -1; margin-block: -6px; }
   .hv .now .keys input[type=range] { --device: var(--ink); --line-strong: rgb(14 15 17 / .28); }
   .hv .now .keys input::-webkit-slider-thumb { background: var(--ink); }
-  .hv-main { display: flex; flex-direction: column; gap: 34px; padding-top: 8px; }
-  .hv .hv-devices { --cols: 44px minmax(0, 1fr) 100px 36px; }
-  .hv.surround .hv-devices { --cols: 44px minmax(0, 1fr) 104px 36px 36px; }
+  .hv .now-quiet { flex-wrap: wrap; }
+  .hv-main { display: flex; flex-direction: column; gap: 30px; padding-top: 6px; }
+  .hv-room { order: 3; }
+  .hv .hv-devices { --cols: 48px minmax(0, 1fr) 110px; }
+  .hv.sound .hv-devices { --cols: 48px minmax(0, 1fr) 96px 36px; }
+  .hv.sound.surround .hv-devices { --cols: 48px minmax(0, 1fr) 104px 36px 36px; }
   .surround .hv-list .c-vol input { display: none; }
   .hv-join { display: grid; justify-items: center; text-align: center; }
-  .hv-qr { width: min(58vw, 250px); }
-  .hv-code { gap: .28em; margin: 14px 0 4px; font-size: 46px; }
   .hv-links { justify-content: center; }
+  .hv-sound { flex-wrap: wrap; gap: 0 16px; }
+  .hv-sound p { white-space: normal; }
+  .lineup-row { flex-wrap: wrap; }
   .hv-delay { margin-left: 0; }
   .hv-delaybox { right: auto; left: 0; }
   .room-slot { height: 104vw; max-height: 460px; }

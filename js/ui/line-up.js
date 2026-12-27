@@ -26,6 +26,9 @@ const ms = v => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
 
 export const isLiningUp = ({ lineup, tuning }) => ['listening', 'moving', 'checking'].includes(lineup?.step) || ['listening', 'playing'].includes(tuning?.step);
 
+/** Can this device start it at all? By clicks only the one that holds the room together can. */
+export const offersLineUp = session => LINE_UP_DURING_MUSIC || !!session.tune;
+
 /** How far apart the microphone heard them, when that is too far to pass for one sound. 0 = nothing speaks against it. */
 export const heardApart = ({ lineup }) => (lineup?.step === 'done' && lineup.spreadMs > TOGETHER ? Math.round(lineup.spreadMs) : 0);
 

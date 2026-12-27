@@ -30,6 +30,7 @@
 //             only { id, self, name, kind, color, colorId, state, stage }
 //             stage: 'none' (it could not) | 'closed' | 'open'
 //   hub       boolean: this device holds the room together (always true on the host session)
+//   finds     boolean: some device in the room has a key to search YouTube (finding.js), so nearly every song can be found
 //   lineup    null | { step: 'listening'|'moving'|'checking'|'done'|'failed', done, total, spreadMs, beforeMs, why }
 //             the microphone of this device hears the music and lines everybody up, about 15 s, while the music goes on; one
 //             device after the other is silent for a moment. done, total in ms. spreadMs = how far apart they are now, beforeMs
@@ -44,6 +45,7 @@
 //   wish(link)                               // call from a click: somebody please play this link. It goes to a device with an
 //             open stage (the one that plays already, else the hub, else the first). None open: a computer that could plays it
 //             itself, the click counts for that; from a phone it asks a computer (same order); none there: 'nobody'
+//   findVideo(song) → Promise of video ids   // for js/find/find.js: asks that device. song = { title, artist, ms }
 //   openStage()                              // from a click: opens the stage without a link, to be ready for what comes
 //   transport('play'|'pause'|'next'|'prev'|'seek', ms?)      // reaches whoever plays; nothing happens without controls
 //   setName(name)         dismissError()

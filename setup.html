@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Unison: find every song</title>
+<meta name="theme-color" content="#0E0F11">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./css/base.css">
+<link rel="stylesheet" href="./css/setup.css">
+</head>
+<body>
+<main class="su">
+  <section class="su-key">
+    <h1>Find every song</h1>
+    <p class="su-lead">Well-known songs are found without anything. With a free key from Google, Unison can search all of YouTube.</p>
+    <form id="form">
+      <label for="key">Your key</label>
+      <div class="su-row">
+        <input id="key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste it here">
+        <button class="btn primary" id="save" type="submit">Save</button>
+      </div>
+      <p id="says" role="status"></p>
+    </form>
+    <ul class="su-facts">
+      <li>It stays in this browser, on this computer.</li>
+      <li>The other devices never get it. They ask this computer.</li>
+      <li>It is good for 100 new songs a day. Songs found before do not count.</li>
+    </ul>
+    <div class="su-out"><a class="btn quiet" href="./">Back to Unison</a><button class="btn quiet" id="remove" type="button" hidden>Remove the key</button></div>
+  </section>
+  <section class="su-steps panel" aria-labelledby="how">
+    <h2 id="how">How to get one</h2>
+    <ol>
+      <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google’s console</a>, log in and create a project. Name: <b>Unison</b></li>
+      <li>Open the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> and press <b>Enable</b></li>
+      <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, press <b>Create credentials</b>, then <b>API key</b></li>
+      <li>Application restrictions: <b>Websites</b>. Add <b class="su-site" id="site"></b></li>
+      <li>API restrictions: <b>Restrict key</b>. Tick only <b>YouTube Data API v3</b></li>
+      <li>Save there, copy the key and paste it here</li>
+    </ol>
+  </section>
+</main>
+<script type="module" src="./js/find/setup.js"></script>
+</body>
+</html>

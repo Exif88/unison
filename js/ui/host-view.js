@@ -1,13 +1,15 @@
-// The page of a room: what plays, who is here, and then the rest (the room from above, lining up, the delay). It runs beside
-// the sound engine and mostly in a background tab, so it draws only from requestAnimationFrame (which sleeps when nobody
-// looks) and touches only what changed.
+// The page of a room: the code to join, what plays, who is here. Everything about the sound itself (the room from above,
+// lining up, the delay, the numbers of each device) is folded away behind one word, "Sound". It runs beside the sound engine
+// and mostly in a background tab, so it draws only from requestAnimationFrame (which sleeps when nobody looks) and touches
+// only what changed.
 import { DELAY } from '../config.js';
 import { deviceShape, h, hide, icon, put } from './bits.js';
 import { createAsked } from './asked.js';
 import { createLineUp, heardApart, isLiningUp } from './line-up.js';
 import { createNow } from './now.js';
+import { codeField } from './home-view.js';
 import { createPlaySheet } from './play-sheet.js';
-import { askLine, createMine, fillRange as fill } from './playing.js';
+import { createMine, fillRange as fill } from './playing.js';
 import { mountTooltips } from './tooltip.js';
 
 const HEARD = 0.0005;     // louder than this on a device = something comes out of it
@@ -75,10 +77,11 @@ function sure(button, question, needed, act) {
   button.addEventListener('blur', () => { if (asked) reset(); });
 }
 
-export function mountHost(root, session, { goHome }) {
+export function mountHost(root, session) {
   let state = session.state;
   let selected = null;
   let opened = null;        // the device whose details are unfolded
+  let isSound = false;      // the part about the sound is unfolded
   let asked = new Set();    // devices the microphone has listened to: no more asking to tune them
   let gone = false;
   const rows = new Map();
@@ -97,11 +100,8 @@ export function mountHost(root, session, { goHome }) {
 
   // ---------------------------------------------------------------- what plays
 
-  const leave = h('button', { class: 'hv-mark', type: 'button', 'data-tip': 'Back to the start' }, 'Unison');
-  sure(leave, 'End for all?', () => !!state.playing || state.devices.length > 1, goHome);
-
   const mine = createMine(session);
-  const sheet = createPlaySheet({ session, mine });
+  const sheet = createPlaySheet({ session, mine, redraw: () => render() });
   const inputPick = h('select', {
     class: 'hv-select', 'aria-label': 'Which input', hidden: true,
     onchange: () => sheet.run(() => mine.choose('mic', { deviceId: inputPick.value })),
@@ -109,24 +109,12 @@ export function mountHost(root, session, { goHome }) {
   const watch = h('button', { class: 'now-more', type: 'button', hidden: true, onclick: openCinema }, 'Watch here in sync');
   const now = createNow({ session, sheet, mine, more: [inputPick, watch] });
 
-  // One click here, and from then on every link plays on this computer without a question, also those from phones. Who
-  // passes it by loses nothing: the first link then asks for the same click.
-  let skipped = false;
-  const linksWords = h('span');
-  const linksDo = h('button', { class: 'btn', type: 'button', onclick: () => session.openStage() }, linksWords);
-  const links = h('div', { class: 'links', hidden: true }, linksDo,
-    h('div', {}, h('p', {}, askLine), h('button', { type: 'button', onclick: () => { skipped = true; render(); } }, 'Skip')));
   const question = createAsked(session);
 
-  function drawLinks() {
-    hide(links, !state.can.stage || state.stage === 'open' || (skipped && state.stage === 'closed'));
-    put(linksWords, state.stage === 'opening' ? 'Press Allow in the small window' : 'Let everyone play links here'); // again: brings it to the front
-    question.draw(state);
-  }
-
   function drawNow() {
+    sheet.draw(state); // first: it knows whether a song is still on its way
     now.draw(state, mine.note(state));
-    sheet.draw(state);
+    question.draw(state);
     hide(watch, !state.source?.hasVideo);
     if (changed('inputs', state.source?.kind)) listInputs(state.source?.kind === 'mic');
   }
@@ -149,24 +137,31 @@ export function mountHost(root, session, { goHome }) {
   const code = h('p', { class: 'hv-code' });
   const address = h('b');
   const copy = h('button', {
-    class: 'btn', type: 'button',
+    class: 'hv-link', type: 'button',
     async onclick() {
       try { await navigator.clipboard.writeText(state.link); speak(copy, 'Copied'); } catch { speak(copy, 'Not allowed'); }
     },
   }, 'Copy link');
-  const share = navigator.share && h('button', {
-    class: 'btn', type: 'button',
+  const share = navigator.share && navigator.maxTouchPoints > 1 && h('button', { // on a computer the code and the link are enough
+    class: 'hv-link', type: 'button',
     onclick: () => navigator.share({ title: 'Unison', url: state.link }).catch(() => {}),
   }, 'Send');
-  const fresh = h('button', { class: 'btn quiet', type: 'button', 'data-tip': 'The old code stops working and everybody has to join again' }, 'New code');
+  // The rare case: this computer belongs into a room that is open somewhere else.
+  const isShared = () => !!state.playing || state.devices.length > 1;
+  const instead = h('button', { class: 'hv-link', type: 'button' }, 'Join a room instead');
+  sure(instead, 'End this room?', isShared, () => { links.hidden = true; elsewhere.hidden = false; otherCode.focus(); });
+  const otherCode = codeField(code => { location.hash = code; }); // app.js takes it from there
+  const elsewhere = h('div', { class: 'hv-elsewhere', hidden: true }, otherCode.el,
+    h('button', { class: 'hv-link', type: 'button', onclick: () => { links.hidden = false; elsewhere.hidden = true; } }, 'Stay here'));
+  const fresh = h('button', { class: 'hv-link', type: 'button', 'data-tip': 'The old code stops working and everybody has to join again' }, 'New code');
   sure(fresh, 'Cut all off?', () => state.devices.length > 1, () => session.newRoom());
+  const links = h('div', { class: 'hv-links' }, copy, share, fresh, instead);
   const offline = h('p', { class: 'hv-offline', role: 'status', hidden: true },
     'Nobody new can join right now: the meeting point does not answer. It keeps trying. Whoever is here stays.');
   const join = h('section', { class: 'hv-join', 'aria-label': 'Join' },
     qr, code,
-    h('p', { class: 'hv-how' }, 'Point a phone at it, or open ', address),
-    offline,
-    h('div', { class: 'hv-links' }, copy, share, fresh));
+    h('p', { class: 'hv-how' }, 'Scan it with a phone, or open ', address),
+    offline, links, elsewhere);
 
   let offlineTimer = 0;
   async function drawJoin() {
@@ -256,7 +251,7 @@ export function mountHost(root, session, { goHome }) {
   });
 
   const lineUp = createLineUp({ session, more: delay });
-  const room = h('section', { class: 'hv-room', 'aria-label': 'The room' }, layout.el, slot, lineUp.el);
+  const room = h('section', { class: 'hv-room', 'aria-label': 'The room from above', hidden: true }, layout.el, slot);
 
   // What the clicks said about one device. It stands in that device's row until that is closed.
   function clicked(id) {
@@ -286,13 +281,22 @@ export function mountHost(root, session, { goHome }) {
   // ---------------------------------------------------------------- the devices
 
   const count = h('h2', { class: 'hv-count' });
-  const countWords = h('span');
-  const countDo = h('button', { class: 'hv-link', type: 'button', onclick: lineUp.start }, 'Line them up');
-  const countSub = h('p', { class: 'hv-stage' }, countWords, ' ', countDo);
+
+  // One word at the end of the page, and beside it a sentence only when something could be better.
+  const hint = h('span');
+  const hintDo = h('button', { class: 'hv-link', type: 'button', onclick: () => { openSound(true); lineUp.start(); } }, 'Line up');
+  const soundButton = h('button', { class: 'hv-soundgo', type: 'button', 'aria-expanded': 'false', onclick: () => openSound(!isSound) }, 'Sound', icon('down', 24));
+  const sound = h('div', { class: 'hv-sound' }, soundButton, h('p', { 'aria-live': 'polite' }, hint, ' ', hintDo));
+  function openSound(open) {
+    isSound = open;
+    soundButton.setAttribute('aria-expanded', String(open));
+    if (!open) opened = null;
+    render();
+  }
   const list = h('ul', { class: 'hv-list' });
 
   const devices = h('section', { class: 'hv-devices', 'aria-label': 'Devices' },
-    h('div', { class: 'hv-verdict', 'aria-live': 'polite' }, count, countSub), list, links);
+    count, list, lineUp.el, sound);
 
   function select(id) {
     if (selected === id) return;
@@ -301,29 +305,28 @@ export function mountHost(root, session, { goHome }) {
     render();
   }
 
-  // Getting in time → keeps time → in sync. The last one only when lined up and nothing speaks against it.
+  // Says something only where there is something to say. "In sync" is a promise to the ear: only after lining up, and only while
+  // nothing speaks against it.
   function about(d) {
     if (d.state !== 'ok') return STATES[d.state];
     if (d.muted) return 'Muted';
-    const doubt = ear.apart || ear.here.length < 2;
     if (d.self) return 'This device';
-    return doubt ? 'Keeps time' : d.tuned ? 'In sync' : 'Keeps time';
+    return d.tuned && !ear.apart ? 'In sync' : sounds(d) ? 'Plays along' : 'Ready';
   }
 
-  // The large words over the list, and the line under them.
   function headline() {
-    const { here, apart } = ear;
-    if (here.length === 1) return ['Only this device', 'Every phone that joins lights up in its own colour.'];
-    const good = here.filter(d => d.state === 'ok');
-    if (!good.length) return ['Getting in time', ''];
-    if (apart) return [`Heard ${apart} ms apart`, 'Measured by the microphone.'];
-    const untuned = good.filter(d => !d.tuned);
-    const does = !untuned.length ? 'in sync' : good.length === 1 ? 'keeps time' : 'keep time';
-    return [
-      good.length < here.length ? `${good.length} of ${here.length} ${does}` : good.length === 2 ? `Both ${does}` : `All ${good.length} ${does}`,
-      !untuned.length ? '' : untuned.length === good.length ? 'A speaker may still be late.'
-        : untuned.length === 1 ? `${untuned[0].name} is not lined up yet.` : `${untuned.length} of them are not lined up yet.`,
-    ];
+    const { here, apart } = ear, isTuned = here.length > 1 && !apart && here.every(d => d.state === 'ok' && d.tuned);
+    return here.length === 1 ? 'Only this device' : isTuned ? here.length === 2 ? 'Both in sync' : `All ${here.length} in sync` : `${here.length} devices`;
+  }
+
+  function drawSound() {
+    const lead = !isSound && wantsLineUp() && !isLiningUp(state), late = ready().filter(d => !d.tuned);
+    put(hint, !lead ? '' : ear.apart ? `Heard ${ear.apart} ms apart.` : late.length === 1 ? `${late[0].name} is not lined up yet.` : 'Not lined up yet: one may be late.');
+    hide(hintDo, !lead);
+    hide(room, !isSound);
+    hide(join, isSound && innerWidth > 640);
+    hide(lineUp.el, !isSound);
+    view.classList.toggle('sound', isSound);
   }
 
   // Only what really sounds moves: here what this page plays, over there what the device reports.
@@ -488,13 +491,9 @@ export function mountHost(root, session, { goHome }) {
         row.el.classList.toggle('selected', selected === d.id);
         if (list.children[i] !== row.el) list.insertBefore(row.el, list.children[i] || null);
       });
-      const [big, small] = headline();
-      put(count, big);
-      put(countWords, small);
+      put(count, headline());
     }
-    hide(countDo, !wantsLineUp() || isLiningUp(state));
-    hide(countSub, !countWords.textContent);
-    if (map && changed('map', all, state.layout, selected)) map.update(all, { layout: state.layout, selected });
+    if (map && isSound && changed('map', all, state.layout, selected)) map.update(all, { layout: state.layout, selected });
   }
 
   // ---------------------------------------------------------------- the picture
@@ -513,8 +512,8 @@ export function mountHost(root, session, { goHome }) {
   // ---------------------------------------------------------------- everything together
 
   const drop = h('div', { class: 'hv-drop', hidden: true }, h('p', {}, 'Let go, and everyone hears it.'));
-  const view = h('main', { class: 'hv' }, leave, now.el,
-    h('div', { class: 'hv-main' }, join, devices, room), drop, stage, sheet.el, question.el);
+  const view = h('main', { class: 'hv' }, h('p', { class: 'hv-mark' }, 'Unison'), now.el,
+    h('div', { class: 'hv-main' }, join, room, devices), drop, stage, sheet.el, question.el);
   root.append(view);
   const tips = mountTooltips(view);
 
@@ -524,10 +523,10 @@ export function mountHost(root, session, { goHome }) {
     layout.set(state.layout);
     drawNow();
     if (changed('who', now.el.dataset.who)) view.dataset.who = now.el.dataset.who;
-    drawLinks();
     drawJoin();
     drawDelay();
     drawLineUp();
+    drawSound();
     drawDevices();
     if (!raf && awake()) raf = requestAnimationFrame(frame);
     else if (!awake()) now.strip(false);
@@ -603,8 +602,8 @@ export function mountHost(root, session, { goHome }) {
   addEventListener('pointerdown', outside);
   addEventListener('keydown', escape);
 
-  // The page usually opens from the click on "Open a room". Opened by its address there was no click yet, and sound needs
-  // one. If starting fails, playing something starts it again and reports what is wrong.
+  // The room is open as soon as the page is, but sound needs a click first. If starting fails, playing something starts it
+  // again and reports what is wrong.
   const begin = () => session.start().catch(() => {});
   const wake = () => {
     removeEventListener('click', wake, true);
@@ -639,6 +638,8 @@ export function mountHost(root, session, { goHome }) {
       map?.destroy();
       tips.destroy();
       question.destroy();
+      sheet.destroy();
+      otherCode.stop();
       view.remove();
     },
   };

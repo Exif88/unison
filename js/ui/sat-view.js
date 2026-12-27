@@ -1,9 +1,9 @@
 // The page of a device that joined a room. Three faces, one picture (see css/sat.css): the note to tap before it is in, the
 // note finding its place on the line while it connects, and the note as big as the screen while it plays. Below it lies the
-// slab every device has: what plays, from whom, and the way to play something from here (now.js).
+// slab every device has: what plays, from whom, and the search for a song (now.js).
 import { h, icon, put } from './bits.js';
 import { createAsked } from './asked.js';
-import { createLineUp, isLiningUp } from './line-up.js';
+import { createLineUp, isLiningUp, offersLineUp } from './line-up.js';
 import { createNow } from './now.js';
 import { createPlaySheet } from './play-sheet.js';
 import { createKeys, createMine } from './playing.js';
@@ -61,10 +61,11 @@ export function mountSat(root, session, { goHome }) {
   const play = h('section', { class: 'sat-play' }, lift, ember, hint, tap);
 
   const mine = createMine(session);
-  const plays = createPlaySheet({ session, mine });
+  const plays = createPlaySheet({ session, mine, redraw: () => { if (size.w) draw(); } });
   const now = createNow({ session, sheet: plays, mine });
   const keys = createKeys(session);
   const lineUp = createLineUp({ session });
+  lineUp.el.hidden = !offersLineUp(session);
   const asked = createAsked(session); // only a computer is ever asked
 
   // ---------------------------------------------------------------- before it is in the room
@@ -130,7 +131,7 @@ export function mountSat(root, session, { goHome }) {
       each.hidden = !(open && each === box);
       button.setAttribute('aria-expanded', String(!each.hidden));
     }
-    lineUp.el.hidden = open;
+    lineUp.el.hidden = open || !offersLineUp(session);
     drawSheet();
     makeRoom();
   }
@@ -187,8 +188,8 @@ export function mountSat(root, session, { goHome }) {
       touch();
     }
     view.style.setProperty('--device', face === 'play' || seen ? state.color : 'var(--text)');
+    plays.draw(state); // first: it knows whether a song is still on its way
     now.draw(state, mine.note(state));
-    plays.draw(state);
     asked.draw(state);
     if (face === 'play') drawPlay();
     else if (face === 'ready') drawReady();
@@ -202,7 +203,7 @@ export function mountSat(root, session, { goHome }) {
     const hollow = phase === 'quiet' || state.muted || returning;
     const role = state.layout === 'surround' ? ROLES[state.role] : '';
     view.dataset.note = hollow ? 'hollow' : 'full';
-    view.toggleAttribute('data-returning', returning);
+    view.toggleAttribute('data-returning', returning && !state.orphan);
     if (!hollow && !hintTimer) {
       hint.classList.remove('gone');
       hintTimer = setTimeout(() => hint.classList.add('gone'), 8000);
@@ -212,9 +213,9 @@ export function mountSat(root, session, { goHome }) {
     view.toggleAttribute('data-dark', dark);
     // In surround the place matters most: that is what somebody carrying phones around looks for.
     setBig(role || state.name);
-    put(small, returning ? 'Coming back' : state.muted ? 'Muted' : role ? state.name : '');
+    put(small, state.orphan ? '' : returning ? 'Coming back' : state.muted ? 'Muted' : role ? state.name : '');
     small.hidden = !small.textContent;
-    put(status, returning ? (phase === 'syncing' ? 'Getting in time'
+    put(status, state.orphan ? '' : returning ? (phase === 'syncing' ? 'Getting in time'
       : Date.now() - away > LONG ? `Still looking for ${host()}. Is this device online?`
       : 'The music returns by itself.')
       : state.muted ? 'Tap to turn the sound on again.'
@@ -224,7 +225,7 @@ export function mountSat(root, session, { goHome }) {
       : !state.inSync ? 'Getting in time'
       // Keeping to the clock is all this device can know by itself. What is heard, only the microphone can say.
       : state.tuned ? 'In sync'
-      : 'Keeps time, not lined up yet');
+      : ''); // one that keeps time but was never lined up may be late, and must not call that in sync
     announce(`${role ? `${role}. ` : ''}${status.textContent}`);
     drawSheet();
   }
@@ -508,6 +509,7 @@ export function mountSat(root, session, { goHome }) {
     destroy() {
       unsubscribe();
       asked.destroy();
+      plays.destroy();
       watch.disconnect();
       cancelAnimationFrame(raf);
       clearInterval(rest);

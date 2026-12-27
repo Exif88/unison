@@ -1,8 +1,11 @@
-// "Play something from here" and what goes with it, on a phone and on a computer, against the mock session: what the sheet
-// offers, where a link goes, taking over and taking back, and the question on the computer that has to open its player window.
+// The one thing to do on every page, and what lies behind it, against the mock session: "Play a tab" on a computer, the search
+// for a song on a phone, taking over and taking back, and the question on a computer that has to open its player window.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { lab } from '../lab.mjs';
+
+const FIND = await readFile(new URL('../lab/find-standin.js', import.meta.url), 'utf8'); // the same shape, fixed songs
 
 // What the services say about a link, so that nothing is asked outside (js/stage/about.js). The link itself is read by the
 // real js/stage/link.js.
@@ -19,7 +22,10 @@ before(async () => {
   page = l.page;
   page.on('pageerror', e => errors.push(e.message));
   await page.setRequestInterception(true);
-  page.on('request', r => (r.url().endsWith('/js/stage/about.js') ? r.respond({ contentType: 'text/javascript', body: ABOUT }) : r.continue()));
+  page.on('request', r => {
+    const body = r.url().endsWith('/js/stage/about.js') ? ABOUT : r.url().endsWith('/js/find/find.js') ? FIND : null;
+    return body ? r.respond({ contentType: 'text/javascript', body }) : r.continue();
+  });
 }, { timeout: 200_000 });
 after(() => l?.close());
 
@@ -38,10 +44,20 @@ const press = async words => {
   }, words);
   await frames();
 };
-const link = async href => {
-  await page.$eval('.ps-link input', (e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, href);
+// As a person types: letter by letter.
+const type = async words => {
+  await page.click('.now-find');
+  await page.keyboard.type(words);
+  await page.waitForFunction(() => !document.querySelector('.ps-search').classList.contains('loading'), { polling: 50 });
+  await sleep(320);
   await frames();
 };
+const songs = () => page.$$eval('.ps-songs b', all => all.map(b => b.textContent));
+const tapSong = async name => {
+  await page.evaluate(n => [...document.querySelectorAll('.ps-songs button')].find(b => b.querySelector('b').textContent === n).click(), name);
+  await frames();
+};
+const isOpen = () => page.$eval('.ps-sheet', e => e.open);
 // What the page asks the session for, and still does.
 const record = () => page.evaluate(() => {
   window.asked = [];
@@ -56,7 +72,7 @@ async function phone(phase = 'playing') {
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
   await page.goto('about:blank');
   await page.goto(`${l.url}/index.html?mock&phase=${phase}#K7MX2P`);
-  await page.waitForFunction(() => window.unison && document.querySelector('.now-go')?.checkVisibility());
+  await page.waitForFunction(() => window.unison && document.querySelector('.now-find')?.checkVisibility());
   await record();
 }
 async function computer(query = '') {
@@ -68,106 +84,135 @@ async function computer(query = '') {
   await record();
 }
 
-test('offers only what this device can do', async () => {
-  const ways = () => page.$$eval('.ps-ways [data-pick]', all => all.filter(e => e.checkVisibility()).map(e => e.dataset.pick));
-  await phone('quiet');
-  await press('Play something from here');
-  assert.deepEqual(await ways(), ['file', 'radio', 'mic', 'test']);
-  await computer('&idle');
-  await press('Play something from here');
-  assert.deepEqual(await ways(), ['tab', 'file', 'radio', 'mic', 'test']);
-  await set({ can: { tab: true, tabMute: false, mic: false, stage: false } });
-  await frames();
-  assert.deepEqual(await ways(), ['file', 'radio', 'test'], 'a tab that cannot be silenced is not offered');
-});
-
-test('one tap to the sheet, one to the sound, and everybody sees whose it is', async () => {
-  await phone('quiet');
-  assert.equal(await text('.now-title'), 'Nothing is playing');
-  await press('Play something from here');
-  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H2', 'no keyboard comes up by itself');
-  await press('Test beat');
-  assert.deepEqual(await asked(), [['chooseSource', 'test', {}]]);
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false);
-  assert.equal(await text('.now-title'), 'Test beat');
-  assert.equal(await text('.now-from'), 'From this phone');
+test('a computer: one click, and the browser asks which tab', async () => {
+  await computer('&idle&devices=1');
+  const words = await page.evaluate(() => [...document.querySelectorAll('.now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim()));
+  assert.deepEqual(words, ['Play a tab', 'More'], 'nothing else to decide');
+  await press('Play a tab');
+  assert.deepEqual(await asked(), [['chooseSource', 'tab', {}]]);
+  assert.equal(await isOpen(), false);
+  assert.equal(await text('.now-title'), 'Spotify – Web Player');
   await press('Stop');
   assert.equal(await text('.now-title'), 'Nothing is playing');
+  await press('More');
+  assert.deepEqual(await page.$$eval('.ps-ways [data-pick]', all => all.filter(e => e.checkVisibility()).map(e => e.dataset.pick)), ['file', 'radio', 'mic', 'test']);
+  await press('Test beat');
+  assert.deepEqual(await asked(), [['chooseSource', 'test', {}]]);
+  assert.equal(await isOpen(), false);
 });
 
-test('a link: here when this device can play it, else through a computer', async () => {
+test('a phone: a field, the songs while typing, one tap', async () => {
+  await phone('quiet');
+  const words = await page.evaluate(() => [...document.querySelectorAll('.now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim()));
+  assert.deepEqual(words, ['Search a song', 'Own files', 'Radio']);
+  await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.map(d => (d.stage === 'closed' ? { ...d, stage: 'open' } : d)) }));
+  await page.tap('.now-find');
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.ps-field input')), true, 'the keyboard is up at once');
+  await page.keyboard.type('golden br');
+  await page.waitForFunction(() => document.querySelectorAll('.ps-songs li').length === 1);
+  assert.equal(await page.$eval('.ps-songs button', e => e.innerText.replace(/\s+/g, ' ').trim()), 'Golden Brown The Stranglers 3:28');
+  assert.equal(await page.$eval('.ps-songs .ps-mark', e => e.getAttribute('aria-label')), 'from YouTube');
+  assert.ok((await page.evaluate(() => window.searched)).length < 4, 'not every letter is a question');
+  await sleep(400); // the sheet has come up
+  await page.evaluate(() => { window.row = document.querySelector('.ps-songs button'); });
+  await page.keyboard.type('o');
+  await sleep(400);
+  assert.equal(await page.evaluate(() => window.row.isConnected), true, 'the same song stays under the finger');
+  await page.tap('.ps-songs button');
+  await frames();
+  assert.equal(await isOpen(), false, 'the sheet is gone at once');
+  assert.deepEqual(await page.evaluate(() => window.played), ['Golden Brown']);
+  assert.equal(await text('.now-title'), 'Golden Brown', 'and its name is there before the sound');
+  assert.equal(await text('.now-from'), 'Coming');
+  await page.waitForFunction(() => window.unison.state.playing);
+  await frames();
+  assert.equal(await page.$eval('.now', e => e.classList.contains('waits')), false);
+});
+
+test('what was found stays until the next answer is here, and an old answer never replaces a new one', async () => {
+  await phone('quiet');
+  await type('golden');
+  const before = await songs();
+  assert.equal(before.length, 7);
+  await page.evaluate(() => { window.findSlow = 900; });
+  await page.keyboard.type(' sl');
+  await sleep(400);
+  assert.deepEqual(await songs(), before);
+  await page.evaluate(() => { window.findSlow = 10; });
+  await page.keyboard.type('x');
+  await sleep(1300);
+  await frames();
+  assert.deepEqual(await songs(), [], 'the slow answer about "golden sl" came later and does not count');
+  assert.match(await text('.ps-nothing'), /Nothing found for “golden slx”/);
+  await page.click('.ps-clear');
+  assert.equal(await text('.ps-nothing'), '');
+});
+
+test('a pasted link is a result like any other', async () => {
+  await phone('quiet');
+  await type(VIDEO);
+  assert.deepEqual(await songs(), ['Never Gonna Give You Up']);
+  await tapSong('Never Gonna Give You Up');
+  assert.deepEqual(await asked(), [['wish', VIDEO, 'Never Gonna Give You Up']]);
+  await phone('quiet');
+  await type(STREAM);
+  await tapSong('night');
+  assert.deepEqual(await asked(), [['chooseSource', 'link', { link: STREAM, title: 'night' }]], 'this one the phone plays by itself');
+  await phone('quiet');
+  await type('https://youtu.be/gone4567890');
+  assert.deepEqual(await songs(), ['Nobody can play this link']);
+  await phone('quiet');
+  await type('https://music.apple.com/us/album/1440857781');
+  await tapSong('Apple Music');
+  assert.match(await text('.ps-face.on p'), /Only its own page plays this/);
+});
+
+test('a computer needs a click: the phone names it, and goes on when it plays', async () => {
   await phone();
-  await press('Play something from here');
-  await link(STREAM);
-  assert.equal(await text('.ps-found h3'), 'Sound');
-  assert.equal(await text('.ps-where'), 'Plays from this phone, on all devices.');
-  assert.match(await page.$eval('.ps-go', e => e.innerText), /Play\s+Takes over from Notebook/);
-  assert.equal(await text('.ps-song'), 'night');
-  await press('Play');
-  assert.deepEqual(await asked(), [['chooseSource', 'link', { link: STREAM }]]);
-
-  await press('Play something else');
-  await link(VIDEO);
-  assert.equal(await text('.ps-found h3'), 'YouTube');
-  assert.equal(await text('.ps-song'), 'Never Gonna Give You Up, Rick Astley');
-  assert.equal(await text('.ps-where'), 'Plays through Notebook, on all devices.');
-  await press('Play');
-  assert.deepEqual(await asked(), [['wish', VIDEO]]);
-
-  await computer();
-  await press('Play something else');
-  await link(VIDEO);
-  assert.match(await text('.ps-where'), /press Allow/, 'prepares for what the browser asks');
-  await page.keyboard.press('Tab');
-  await page.focus('.ps-link input');
-  await page.keyboard.press('Enter');
-  assert.deepEqual((await asked())[0], ['chooseSource', 'stage', { link: VIDEO }]);
+  await page.evaluate(() => { window.unison.wish = async link => window.unison.mockSet({ wish: { link, by: 'Mia’s iPhone', on: 'Notebook', state: 'asks' } }); });
+  await type('golden');
+  await tapSong('Golden Hour');
+  assert.equal(await text('.now-title'), 'Golden Hour');
+  assert.equal(await text('.now-from'), 'Press Play on Notebook');
+  await page.evaluate(() => window.unison.mockSet({ wish: { ...window.unison.state.wish, state: 'playing' }, playing: { ...window.unison.state.playing, title: 'Golden Hour', kind: 'stage' } }));
+  await frames();
+  assert.equal(await text('.now-from'), 'From this phone', 'hers, whatever plays it');
 });
 
-test('a player window that is open somewhere else plays without a question, so it goes first', async () => {
-  await computer();
-  await page.evaluate(() => {
-    const [me, mia, ...rest] = window.unison.state.devices;
-    window.unison.mockSet({ devices: [me, { ...mia, name: 'Office PC', kind: 'desktop', stage: 'open' }, ...rest] });
-  });
+test('nothing in the room can play a song: one sentence, and what to do', async () => {
+  await phone('quiet');
+  await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.filter(d => d.stage === 'none') }));
+  await type('golden');
+  await tapSong('Golden Hour');
+  assert.match(await text('.ps-face.on p'), /^Songs play through a computer\. Open this room on one, in Chrome, with the code K7M\sX2P\.$/);
+  assert.deepEqual(await page.$$eval('.ps-face.on button', all => all.filter(b => b.checkVisibility()).length), 2);
+  assert.equal(await page.evaluate(() => window.played), undefined);
+  assert.deepEqual(await asked(), []);
+  // Some songs any device plays by itself.
+  await page.keyboard.press('Escape');
+  await type('');
+  await tapSong('Golden Ticket (Live at the Warehouse)');
+  assert.equal((await asked())[0][1], 'link');
+  assert.equal(await isOpen(), false);
+  await phone('quiet');
+  await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.filter(d => d.stage === 'none') }));
+  await type('golden');
+  await tapSong('Golden Hour');
+  await press('Own files or radio');
+  assert.equal(await shown('[data-pick=file]'), true);
+  // It failed on the way.
+  await phone('quiet');
+  await page.evaluate(() => { window.unison.wish = async link => { window.unison.mockSet({ wish: { link, by: 'x', on: 'Notebook', state: 'sent' } }); }; });
+  await type('golden');
+  await tapSong('Golden Hour');
+  await page.evaluate(() => window.unison.mockSet({ wish: { ...window.unison.state.wish, state: 'failed' } }));
   await frames();
-  await press('Play something else');
-  await link(VIDEO);
-  assert.equal(await text('.ps-where'), 'Plays through Office PC, on all devices.');
-  await press('Play');
-  assert.deepEqual((await asked())[0], ['wish', VIDEO]);
-});
-
-test('the computer has to be clicked: the phone says so, and closes when it plays', async () => {
-  await phone();
-  await press('Play something from here');
-  await link(VIDEO);
-  await set({ wish: { link: VIDEO, by: 'Mia’s iPhone', on: 'Notebook', state: 'asks' } });
-  await frames();
-  assert.equal(await text('.ps-where'), 'Press Play on Notebook.');
-  await set({ wish: { link: VIDEO, by: 'Mia’s iPhone', on: 'Notebook', state: 'playing' } });
-  await frames();
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false);
-  assert.equal(await text('.now-from'), 'From this phone, through Notebook', 'it is hers, wherever it comes from');
-});
-
-test('no computer in the room: says what is missing and what works, and goes on when one arrives', async () => {
-  await phone();
-  const all = await state('devices');
-  await set({ devices: all.filter(d => d.stage === 'none') });
-  await press('Play something from here');
-  await link(VIDEO);
-  assert.match(await text('.ps-where'), /needs a computer with Chrome in the room, code K7M\sX2P/);
-  assert.match(await text('.ps-go'), /link/);
-  await set({ devices: all });
-  await frames();
-  assert.equal(await text('.ps-where'), 'Plays through Notebook, on all devices.');
-  assert.equal(await text('.ps-go b'), 'Play');
+  assert.equal(await text('.ps-face.on h3'), 'It did not start');
+  assert.equal(await page.$eval('.now', e => e.classList.contains('waits')), false);
 });
 
 test('radio: a tap on a station, and all of them can be reached', async () => {
   await phone('quiet');
-  await press('Play something from here');
   await press('Radio');
   const last = await page.$eval('.ps-radio', e => {
     const b = e.lastElementChild;
@@ -180,25 +225,6 @@ test('radio: a tap on a station, and all of them can be reached', async () => {
   const [[kind, what, options]] = await asked();
   assert.deepEqual([kind, what, options.title], ['chooseSource', 'link', last.name]);
   assert.match(options.link, /^https:/);
-});
-
-test('says at once what nobody can play, and what only its own page plays', async () => {
-  await phone();
-  await press('Play something from here');
-  await link('https://youtu.be/gone4567890');
-  assert.match(await text('.ps-where'), /private or deleted/);
-  assert.equal(await shown('.ps-go'), false);
-  await link('https://music.apple.com/us/album/1440857781');
-  assert.equal(await text('.ps-found h3'), 'Apple Music');
-  assert.match(await text('.ps-where'), /on a computer with Chrome/);
-  await press('Play own files or radio');
-  assert.equal(await page.$eval('.ps-link input', e => e.value), '');
-  assert.equal(await shown('[data-pick=file]'), true);
-  await computer();
-  await press('Play something else');
-  await link('https://music.apple.com/us/album/1440857781');
-  await press('Pick that tab');
-  assert.deepEqual((await asked())[0], ['chooseSource', 'tab', { link: 'https://music.apple.com/us/album/1440857781' }]);
 });
 
 test('taken over: calm words, and mine goes on where it was', async () => {
@@ -218,17 +244,24 @@ test('taken over: calm words, and mine goes on where it was', async () => {
   await frames();
   assert.equal(await text('.now-title'), 'Holiday mix');
   assert.equal(await text('.now-from'), 'Pixel 9 took over');
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false, 'nothing pops up');
+  assert.equal(await isOpen(), false, 'nothing pops up');
   await press('Play mine again');
   assert.equal(await text('.now-title'), 'Two');
   const { position } = await state('playing.controls');
   assert.ok(position >= 61_000 && position < 63_000, `goes on at ${position}`);
-  assert.equal(await shown('.now-again'), false);
   // Stopped by hand is not taken over.
   await press('Stop');
   await page.evaluate(() => window.unison.mockTakeover('d2'));
   await frames();
-  assert.equal(await shown('.now-again'), false);
+  assert.doesNotMatch(await page.$eval('.now-quiet', e => e.innerText), /again/);
+  // A song that was found comes again through the finder.
+  await type('golden');
+  await tapSong('Golden Hour');
+  await page.waitForFunction(() => window.unison.state.wish?.state === 'playing');
+  await page.evaluate(() => window.unison.mockTakeover('d2'));
+  await frames();
+  await press('Play mine again');
+  assert.deepEqual(await page.evaluate(() => window.played), ['Golden Hour', 'Golden Hour']);
 });
 
 test('play, pause, next and the position reach whoever plays', async () => {
@@ -250,94 +283,55 @@ test('play, pause, next and the position reach whoever plays', async () => {
   assert.equal(await text('.sat-sheet .keys-bar .num'), '1:30');
 });
 
-test('what goes wrong is said in the sheet, with the way out', async () => {
+test('what goes wrong is said with the way out, a change of mind is not wrong', async () => {
   await computer('&idle');
-  await press('Play something from here');
   await page.evaluate(() => {
     let first = true;
     const real = window.unison.chooseSource;
     window.unison.chooseSource = async (...a) => { if (!first) return real(...a); first = false; window.unison.mockSet({ error: { code: 'no-audio', message: '' } }); };
   });
-  await press('A browser tab');
+  await press('Play a tab');
   assert.equal(await text('.ps-face.on h3'), 'There was no sound');
   await press('Share again');
   assert.equal(await state('source.kind'), 'tab');
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false);
+  assert.equal(await isOpen(), false);
   await set({ error: { code: 'stage-closed', message: '' } });
   await frames();
   assert.equal(await text('.ps-face.on h3'), 'The player window is closed', 'also when it happens later, by itself');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
   await frames();
   assert.equal(await state('error'), null);
-  await set({ error: { code: 'replaced', message: '' } });
-  await frames();
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false, 'somebody was faster: no trouble');
+  for (const code of ['replaced', 'capture-denied']) {
+    await set({ error: { code, message: '' } });
+    await frames();
+    assert.equal(await isOpen(), false, `${code}: no trouble`);
+    await set({ error: null });
+  }
   // The page of a session that broke has its own words.
   await phone();
   await set({ phase: 'error', error: { code: 'failed', message: 'x' } });
   await frames();
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false);
+  assert.equal(await isOpen(), false);
 });
 
 test('Spotify without a login: says that it is only a preview, and how to get the whole song', async () => {
   await computer('&idle');
-  await press('Play something from here');
-  await link('https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT');
-  await press('Play');
-  await page.waitForFunction(() => window.unison.state.source?.kind === 'stage');
   const controls = { paused: false, position: 0, duration: 30_000, index: 0, count: 1, preview: true };
-  await page.evaluate(c => window.unison.mockSet({ source: { ...window.unison.state.source, controls: c } }), controls);
+  await page.evaluate(async c => {
+    await window.unison.chooseSource('stage', { link: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT' });
+    window.unison.mockSet({ wish: { link: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT', by: 'x', on: 'y', state: 'playing' }, source: { ...window.unison.state.source, controls: c } });
+  }, controls);
   await frames();
   assert.equal(await text('.now-from'), 'Only a preview, 30 seconds');
   await press('Whole songs');
-  assert.equal(await text('.ps-face.on h3'), 'Only a preview');
   assert.equal(await text('.ps-face.on p'), 'For whole songs pick a tab with open.spotify.com.');
   await asked();
   await press('Pick a tab');
   assert.deepEqual((await asked())[0], ['chooseSource', 'tab', {}]);
-  // A phone sees it too, but it has no tabs to pick.
-  await phone();
-  await set({ playing: { ...await state('playing'), kind: 'stage', controls } });
-  await frames();
-  assert.equal(await text('.now-from'), 'Only a preview, 30 seconds');
-  assert.doesNotMatch(await page.$eval('.now-acts', e => e.innerText), /Whole/);
 });
 
-test('Cancel in the browser is not the end: Play asks again', async () => {
-  await computer('&idle');
-  await page.evaluate(() => {
-    let second = null;
-    window.unison.chooseSource = (...a) => {
-      window.asked.push(['chooseSource', ...a]);
-      if (second) { second(false); window.unison.mockSet({ stage: 'open', source: { kind: 'stage', title: 'x', controls: null } }); return Promise.resolve(true); }
-      window.unison.mockSet({ stage: 'opening' });
-      return new Promise(done => { second = done; });
-    };
-  });
-  await press('Play something from here');
-  await link(VIDEO);
-  await press('Play');
-  assert.equal(await text('.ps-where'), 'Press Allow in the small window.');
-  await press('Ask again');
-  assert.equal((await asked()).length, 2);
-  assert.equal(await page.$eval('.ps-sheet', e => e.open), false);
-});
-
-test('a computer lets everybody play links, or is asked in letters nobody overlooks', async () => {
+test('a computer that has to open its player window is asked in letters nobody overlooks', async () => {
   await computer('&idle&devices=3');
-  await set({ stage: 'closed' });
-  await frames();
-  await press('Let everyone play links here');
-  await press('Press Allow in the small window');
-  assert.deepEqual(await asked(), [['openStage'], ['openStage']], 'the window may lie behind this one: once more brings it back');
-  await page.waitForFunction(() => window.unison.state.stage === 'open');
-  await frames();
-  assert.equal(await shown('.links'), false, 'gone once it is open');
-
-  await computer('&idle&devices=3');
-  await press('Skip');
-  assert.equal(await shown('.links'), false);
   // The page mostly lies behind another tab, where nothing is drawn.
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { get: () => window.away, configurable: true });
@@ -358,33 +352,35 @@ test('a computer lets everybody play links, or is asked in letters nobody overlo
   assert.equal(await page.$eval('.ask', e => e.open), false);
 });
 
-test('nothing in the sheet moves, whatever it says', async () => {
-  for (const open of [phone, computer]) {
-    await open();
-    await page.click('.now-go');
-    await sleep(500);
-    const place = () => page.evaluate(() => ['.ps', '.ps-link', '.ps-body'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)].join('+'); }).join(' '));
-    const places = { ways: await place() };
-    await link(VIDEO); places.link = await place();
-    await link(''); await press('Radio'); places.radio = await place();
-    await page.evaluate(() => { window.unison.mockSet({ can: { tab: false, tabMute: false, mic: true, stage: false }, devices: window.unison.state.devices.map(d => ({ ...d, stage: 'none' })) }); });
-    await link(VIDEO); places.nobody = await place();
-    await set({ error: { code: 'not-a-tab', message: '' } }); await frames(); places.trouble = await place();
-    assert.equal(new Set(Object.values(places)).size, 1, JSON.stringify(places));
-  }
+test('the first device is gone: one tap, and the room goes on from this one', async () => {
+  await phone();
+  await page.evaluate(() => window.unison.mockOrphan());
+  await sleep(2300); // a hiccup of two seconds changes nothing
+  await frames();
+  assert.equal(await text('.now-title'), 'Notebook is gone');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim())), ['Carry on from here']);
+  assert.equal(await page.$eval('.now', e => getComputedStyle(e).opacity), '1');
+  await press('Carry on from here');
+  assert.equal(await state('hub'), true);
+  assert.equal(await shown('.now-find'), true);
 });
 
 test('nobody ever reads master, host, hub or slave', async () => {
   const words = () => page.evaluate(() => document.body.innerText + [...document.querySelectorAll('[aria-label], [data-tip], [title]')].map(e => `${e.getAttribute('aria-label')} ${e.dataset.tip} ${e.title}`).join(' '));
+  const banned = /\b(master|host|hub|slave|satellite|attach)/i;
   await computer();
-  assert.doesNotMatch(await words(), /\b(master|host|hub|slave|satellite|attach)/i);
+  assert.doesNotMatch(await words(), banned);
+  await press('Sound');
+  assert.doesNotMatch(await words(), banned);
   await phone();
-  await press('Play something from here');
-  assert.doesNotMatch(await words(), /\b(master|host|hub|slave|satellite|attach)/i);
+  await type('golden');
+  assert.doesNotMatch(await words(), banned);
+  await press('Close').catch(() => page.keyboard.press('Escape'));
+  assert.doesNotMatch(await page.$eval('.sat', e => e.innerText), /window|computer|link|service/i, 'and on the phone nothing about how it works');
   for (const phase of ['ready', 'searching', 'connecting', 'syncing', 'blocked', 'lost', 'detached', 'kicked']) {
     await set({ phase });
     await sleep(60);
-    assert.doesNotMatch(await words(), /\b(master|host|hub|slave|satellite|attach)/i, phase);
+    assert.doesNotMatch(await words(), banned, phase);
   }
   assert.deepEqual(errors, []);
 });

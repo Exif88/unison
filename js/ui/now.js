@@ -1,7 +1,7 @@
-// What plays, from whom, and "Play something from here": the same slab on every device, in the colour of the one whose
-// sound everybody hears. At the top of a computer's page, under the thumb on a phone (css/play.css). When somebody takes
-// over, the new colour sweeps in, on all devices at once.
-import { deviceShape, h, hide, put } from './bits.js';
+// What plays, from whom, and the one thing to do: "Play a tab" where the browser can share one, a search for a song everywhere
+// else. The same slab on every device, in the colour of the one whose sound everybody hears: at the top of a computer's page,
+// under the thumb on a phone (css/play.css). When somebody takes over, the new colour sweeps in, on all devices at once.
+import { deviceShape, h, hide, icon, put } from './bits.js';
 import { createKeys, thisDevice, whoPlays } from './playing.js';
 
 const TILT = 24;          // degrees, as the notes lie
@@ -15,23 +15,30 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
  * createNow({ session, sheet, mine, more }) → { el, draw(state, taken), tick(), strip(isLive) }
  *   sheet   from play-sheet.js      mine   from playing.js      taken   mine.note(state)
  *   more    further things for the one who plays, beside "Stop"; they show and hide themselves
+ * Where nobody holds the room together any more, the one thing to do is to carry on with it from here.
  */
 export function createNow({ session, sheet, mine, more = [] }) {
   const keys = createKeys(session);
   const title = h('h1', { class: 'now-title' });
   const shape = deviceShape('phone');
   const from = h('span');
-  const words = h('span');
-  const go = h('button', { class: 'now-go', type: 'button', onclick: () => sheet.open() }, words, h('span', { class: 'now-short' }, 'Something else'));
-  const stop = h('button', { class: 'now-more', type: 'button', onclick: () => session.stopSource() }, 'Stop');
-  const again = h('button', { class: 'now-more now-again', type: 'button', onclick: () => sheet.run(() => mine.again()) }, 'Play mine again');
-  const whole = h('button', { class: 'now-more', type: 'button', onclick: () => sheet.preview() }, 'Whole songs');
+  const tab = h('button', { class: 'now-go', type: 'button', onclick: () => sheet.tab() }, icon('tab', 26), 'Play a tab');
+  const find = h('button', { class: 'now-find', type: 'button', onclick: () => sheet.search() }, icon('search', 24), 'Search a song');
+  const carry = h('button', { class: 'now-go', type: 'button', hidden: true, onclick: () => session.carryOn() }, 'Carry on from here');
+  const small = (label, act, name = 'now-plain') => h('button', { class: name, type: 'button', onclick: act }, label);
+  const stop = small('Stop', () => session.stopSource(), 'now-more');
+  const again = small('Play mine again', () => sheet.run(() => mine.again()), 'now-more');
+  const whole = small('Whole songs', () => sheet.preview(), 'now-more');
+  const other = small('More', () => sheet.more());
+  const files = small('Own files', () => sheet.pick());
+  const radio = small('Radio', () => sheet.radio());
   const canvas = h('canvas', { 'aria-hidden': 'true' });
   const pen = canvas.getContext('2d');
   const el = h('section', { class: 'now', 'aria-label': 'What plays' },
     h('div', { class: 'now-words', 'aria-live': 'polite' }, title, h('p', { class: 'now-from' }, shape, from)),
     keys.el,
-    h('div', { class: 'now-acts' }, again, stop, whole, more, go),
+    h('div', { class: 'now-do' }, tab, find, carry),
+    h('div', { class: 'now-quiet' }, again, stop, whole, more, other, files, radio),
     canvas);
 
   let color = null;       // on the slab now; '' = nobody plays
@@ -52,29 +59,40 @@ export function createNow({ session, sheet, mine, more = [] }) {
   const seen = {};
   function draw(state, taken) {
     const who = whoPlays(state);
-    const { playing, source } = state;
+    const { playing, source, orphan } = state, { waiting } = sheet;
+    const canTab = state.can.tab && state.can.tabMute;
     const mute = state.phase === 'paused' && source && !playing?.controls;
     // Spotify without a login gives 30 seconds of each song. Only a tab with one's own account has all of it.
     const isPreview = !!(playing?.controls?.preview || source?.controls?.preview);
-    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, state.can.tab && state.can.tabMute].join('|');
+    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on].join('|');
     keys.draw(state);
     if (key === seen.key) return;
     seen.key = key;
     paint(who?.color || '');
     el.dataset.who = !who ? 'none' : who.self ? 'self' : 'other';
     el.classList.toggle('taken', !!taken);
-    put(title, who ? playing.title : 'Nothing is playing');
+    put(title, orphan ? `${state.hostName || 'The first device'} is gone` : waiting ? waiting.title : who ? playing.title : 'Nothing is playing');
     title.classList.toggle('long', title.textContent.length > LONG);
-    hide(shape, !who);
+    hide(shape, !who || waiting);
     if (who) shape.className = `shape shape-${who.kind}`;
-    put(from, !who ? 'Anybody here can start.'
-      : isPreview ? 'Only a preview, 30 seconds'
-      : who.self ? mute ? 'No sound yet. Press play in the tab.' : `From ${thisDevice(state)}${who.through ? `, through ${who.through}` : ''}`
-        : taken ? `${who.name} took over` : `From ${who.name}${who.through ? `, through ${who.through}` : ''}`);
+    put(from, orphan ? 'The room can go on without it.'
+      : waiting ? waiting.on ? `Press Play on ${waiting.on}` : 'Coming'
+        : !who ? canTab ? 'Everything in the tab goes to all devices.' : 'Every device here plays along.'
+          : isPreview ? 'Only a preview, 30 seconds'
+            : who.self ? mute ? 'No sound yet. Press play in the tab.' : `From ${thisDevice(state)}`
+              : taken ? `${who.name} took over` : `From ${who.name}`);
+    el.classList.toggle('waits', !!waiting);
+    el.classList.toggle('asks', !!waiting?.on);
+    hide(keys.el, !playing?.controls || !!waiting); // they belong to the song that is on its way out
+    hide(tab, orphan || !canTab);
+    hide(find, orphan || canTab);
+    hide(carry, !orphan);
     hide(stop, !source);
-    hide(again, !taken);
-    hide(whole, !isPreview || !state.can.tab || !state.can.tabMute);
-    put(words, who?.self ? 'Play something else' : 'Play something from here'); // shorter beside "Play mine again" on a phone
+    hide(again, !taken || orphan);
+    hide(whole, !isPreview || !canTab);
+    hide(other, orphan || !canTab);
+    hide(files, orphan || canTab);
+    hide(radio, orphan || canTab);
   }
 
   // The sound of the room from bass to treble, cut out of the lower edge of the slab.

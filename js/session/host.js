@@ -13,6 +13,7 @@ import { DelayKeeper, needWhen, roomNeed } from './delay.js';
 import { abilities, buildEngine } from './engine.js';
 import { createClaim, share } from './holder.js';
 import { FAR, NEAR, Rate } from './rate.js';
+import { createFinding } from './finding.js';
 import { createLineUp } from './lineup.js';
 import { packSamples } from './samples.js';
 import { RoomClock } from './roomclock.js';
@@ -73,7 +74,7 @@ export function createHostSession(given = null) {
   }
   const store = createStore({
     phase: 'idle', room, link: linkFor(room), hub: true, signal: { up: 0, total: 0 }, source: null, playing: null, wish: null, asked: null, stage: self.stage === 'open' ? 'open' : 'closed', level: 0,
-    delay: { mode: 'auto', ms: 350, needMs: 0, ...pick(given?.delay, ['mode', 'ms']) }, layout: given?.layout || 'party', devices: all, tuning: null, lineup: null, error: null, can,
+    delay: { mode: 'auto', ms: 350, needMs: 0, ...pick(given?.delay, ['mode', 'ms']) }, layout: given?.layout || 'party', devices: all, tuning: null, lineup: null, error: null, can, finds: false,
   });
   const keeper = Object.assign(new DelayKeeper(), given?.delay);
   const clock = given ? given.engine.clock : new RoomClock();
@@ -374,6 +375,11 @@ export function createHostSession(given = null) {
     if (wish?.link === link && ['sent', 'asks'].includes(wish.state)) setWish({ ...wish, state: ok ? 'playing' : 'failed' });
   }
 
+  // The search of songs on YouTube, by whoever in the room has a key for it.
+  const finding = createFinding({ send: (id, m) => peers.get(id)?.link.send(m), onchange: () => tellFinds() });
+  function tellFinds() { store.set({ finds: finding.can }); broadcast({ t: 'set', finds: finding.can }); }
+  store.set({ finds: finding.can });
+
   // ---- devices -------------------------------------------------------------------------------------------------
 
   // Somebody may have carried on with this room while we were away. The relay has one seat only for the one that holds it, so
@@ -412,6 +418,7 @@ export function createHostSession(given = null) {
       const { id } = link;
       if (peers.get(id)?.link !== link) return;
       peers.delete(id);
+      finding.holds(id, false);
       tellFormats();
       patch(id, { state: 'away', level: 0 });
       if (listening?.by === id) endListening(id);
@@ -478,8 +485,9 @@ export function createHostSession(given = null) {
       t: 'set', v: VERSION, name: d.name, color: d.color, colorId: d.colorId, hostName: device(selfId).name, codec: d.codec,
       delay: keeper.ms, layout: store.state.layout, role: d.role, gain: d.gain, muted: d.muted, trim: d.trim,
       live: store.state.phase === 'live', formats, rate: bits, hush: !!tuneAbort,
-      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(), room: roomToKeep(),
+      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(), room: roomToKeep(), finds: finding.can,
     });
+    finding.holds(id, !!m.finds);
     if (m.play) {
       const t = turns.get(id);
       if (t?.n === m.play.n && t.isOver) link.send({ t: 'over', n: t.n }); // somebody else took over while it was away
@@ -509,6 +517,7 @@ export function createHostSession(given = null) {
       if (typeof m.trim === 'number') { p.trim = m.trim; p.tuned = false; }
       if (typeof m.name === 'string' && m.name.trim()) { p.name = m.name.trim().slice(0, 40); saveSeat(id, { name: p.name }); }
       patch(id, p);
+      if (typeof m.finds === 'boolean') finding.holds(id, m.finds);
       if (p.name && current?.id === id) tellPlaying();
       applyMixes();
     } else if (m.t === 'play') offered(id, m.offer);
@@ -517,6 +526,8 @@ export function createHostSession(given = null) {
     else if (m.t === 'stage') patch(id, { stage: m.stage === 'open' ? 'open' : 'closed' });
     else if (m.t === 'wish') wish(m.link, d.name, m.title);
     else if (m.t === 'wished') wished(m.link, !!m.ok);
+    else if (m.t === 'find') finding.asked(id, m, true);
+    else if (m.t === 'found') finding.answered(id, m);
     else if (m.t === 'lineup') {
       if (m.what === 'begin') link.send({ t: 'lineup', devices: beginListening(id) });
       else if (m.what === 'silence') silence(id, m.id, !!m.on);
@@ -692,6 +703,7 @@ export function createHostSession(given = null) {
     lineUp.cancel();
     clearTimeout(wishTimer);
     clearTimeout(sureTimer);
+    finding.close();
     hub?.close();
   }
 
@@ -709,6 +721,7 @@ export function createHostSession(given = null) {
       const isOpen = store.state.devices.some(d => d.stage === 'open' && !['away', 'waiting'].includes(d.state));
       if (can.stage && !isOpen) await chooseSource('stage', { link }); else wish(link, device(selfId).name, title);
     },
+    findVideo: song => finding.find(song),
     setName(name) { if (name.trim()) setDevice(selfId, { name: name.trim().slice(0, 40) }); },
     setDelay(mode, ms) {
       keeper.set(mode, ms);
@@ -719,6 +732,7 @@ export function createHostSession(given = null) {
     kick(id) {
       const p = peers.get(id);
       peers.delete(id);
+      finding.holds(id, false);
       p?.link.close();
       if (current?.id === id) stopped(id, current.n);
       turns.delete(id);
@@ -735,6 +749,7 @@ export function createHostSession(given = null) {
       lineUp.cancel();
       if (listening) endListening(listening.by);
       const all = [...peers.values()];
+      for (const id of peers.keys()) finding.holds(id, false);
       peers.clear();
       for (const p of all) p.link.close();
       hub.close(); signal.close();

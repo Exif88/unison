@@ -32,21 +32,16 @@ const files = names => names.map(n => new File(['x'], `${n}.mp3`, { type: 'audio
 // What plays, the same on every page.
 const mine = async win => { calm(win); await win.unison.chooseSource('file', { files: files(['Golden hour', 'Evan finds the third room', 'Holiday mix']) }); win.unison.transport('seek', 83_000); };
 const other = win => { calm(win); win.unison.mockTakeover(others(win).at(-1).id, { title: 'Holiday mix', kind: 'file', controls: { paused: false, position: 83_000, duration: 214_000, index: 2, count: 12 } }); };
-const taken = async win => {
-  calm(win);
-  open(win);
-  press(win, 'Test beat');
-  await wait(200);
-  other(win);
-};
+const taken = async win => { calm(win); if (page === 'host') { press(win, 'More'); await wait(100); press(win, 'Test beat'); } else { press(win, 'Radio'); await wait(100); press(win, 'FIP'); } await wait(200); other(win); };
 const nothing = win => { set(win, { source: null, playing: null, phase: page === 'sat' ? 'quiet' : 'idle' }); };
-const open = win => win.document.querySelector('.now-go').click();
-const type = async (win, link) => {
-  open(win);
-  const field = win.document.querySelector('.ps-link input');
-  field.value = link;
+const more = async win => { press(win, 'More'); await wait(100); };
+const type = async (win, text) => {
+  win.document.querySelector('.now-find').click();
+  await wait(100);
+  const field = win.document.querySelector('.ps-field input');
+  field.value = text;
   field.dispatchEvent(new win.Event('input', { bubbles: true }));
-  await wait(400);
+  await wait(900);
 };
 const noComputer = win => set(win, { devices: win.unison.state.devices.filter(d => d.self || !['laptop', 'desktop'].includes(d.kind)).map(d => d.self && page === 'host' ? { ...d, kind: 'phone' } : d), can: { tab: false, tabMute: false, mic: true, stage: false } });
 
@@ -54,30 +49,28 @@ const asComputer = win => set(win, { name: 'Mia’s MacBook', kind: 'laptop', ca
   devices: win.unison.state.devices.map(d => d.self ? { ...d, name: 'Mia’s MacBook', kind: 'laptop' } : d) });
 
 // The session's part of lining up, until it is there.
-const line = (win, lineup) => { set(win, { lineup }); if (page === 'sat') win.document.querySelector('.sat-tap').click(); };
+const line = (win, lineup) => { set(win, { lineup }); if (page === 'sat') win.document.querySelector('.sat-tap').click(); else press(win, 'Sound'); };
 
 const both = {
   empty: nothing,
   other, mine, taken,
-  sheet: win => { other(win); open(win); },
-  first: win => { nothing(win); open(win); },
-  radio: win => { nothing(win); open(win); press(win, 'Radio'); },
-  any: win => { nothing(win); return type(win, 'https://stream.example.org/night.mp3'); },
-  link: win => { other(win); return type(win, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'); },
-  spotify: win => { nothing(win); return type(win, 'https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8'); },
+  search: async win => { other(win); await type(win, 'golden'); },
+  first: async win => { nothing(win); await type(win, 'golden'); },
+  start: async win => { nothing(win); await type(win, ''); },
+  link: async win => { nothing(win); await type(win, 'https://soundcloud.com/forss/flickermood'); },
+  none: async win => { nothing(win); await type(win, 'xylophone in the rain'); },
+  coming: async win => { other(win); await type(win, 'golden'); win.unison.wish = async () => { set(win, { wish: { link: 'x', by: 'me', on: 'Notebook', state: 'sent' } }); }; press(win, 'Golden Brown'); },
+  asks: async win => { other(win); await type(win, 'golden'); win.unison.wish = async () => { set(win, { wish: { link: 'x', by: 'me', on: 'Notebook', state: 'asks' } }); }; press(win, 'Golden Brown'); },
+  nobody: async win => { nothing(win); noComputer(win); await wait(100); await type(win, 'golden'); press(win, 'Golden Brown'); },
+  radio: async win => { nothing(win); if (page === 'host') await more(win); press(win, 'Radio'); },
+  more: async win => { nothing(win); await more(win); },
+  trouble: win => { nothing(win); set(win, { error: { code: 'no-audio', message: '' } }); },
+  long: win => { calm(win); win.unison.mockTakeover(others(win)[0].id, { title: 'Khruangbin – Evan Finds the Third Room (Official Video) – YouTube', kind: 'tab', controls: null }); },
+  preview: win => { calm(win); const c = { paused: false, position: 9000, duration: 30_000, index: 0, count: 1, preview: true }; const source = { kind: 'stage', title: 'Mr. Brightside', controls: c }; if (page === 'host') return void set(win, { stage: 'open', source, playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); set(win, { playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); },
+  asked: win => { other(win); set(win, { asked: { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', by: others(win).at(-1).name, title: 'Golden Brown' } }); },
+  orphan: win => { calm(win); win.unison.mockOrphan(); },
   lining: win => { other(win); line(win, { step: 'listening', done: 6000, total: 15000 }); },
   lined: win => { other(win); line(win, { step: 'done', spreadMs: .4, beforeMs: 38.2, why: '' }); },
-  echoes: win => { other(win); line(win, { step: 'done', spreadMs: 62, beforeMs: 62, why: 'unheard' }); },
-  preview: win => { calm(win); const c = { paused: false, position: 9000, duration: 30_000, index: 0, count: 1, preview: true }; const source = { kind: 'stage', title: 'Mr. Brightside', controls: c }; if (page === 'host') return void set(win, { stage: 'open', source, playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); set(win, { playing: { ...win.unison.state.playing, kind: 'stage', title: source.title, controls: c } }); },
-  whole: async win => { await both.preview(win); await wait(300); if (page === 'host') press(win, 'Whole songs'); },
-  nolink: win => { nothing(win); return type(win, 'hello.there'); },
-  nobody: win => { nothing(win); noComputer(win); return type(win, 'https://soundcloud.com/forss/flickermood'); },
-  asks: async win => { other(win); await type(win, 'https://youtu.be/dQw4w9WgXcQ'); set(win, { wish: { link: 'x', by: 'me', on: 'Notebook', state: 'asks' } }); },
-  asked: win => { other(win); set(win, { stage: 'closed', asked: { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', by: others(win).at(-1).name } }); },
-  askedtitle: win => { other(win); set(win, { stage: 'closed', asked: { link: 'https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8', by: others(win).at(-1).name, title: 'Evan Finds the Third Room' } }); },
-  asking: async win => { other(win); await type(win, 'https://youtu.be/dQw4w9WgXcQ'); win.unison.mockSet({ wish: { link: 'x', by: 'me', on: 'Notebook', state: 'sent' } }); },
-  trouble: win => { nothing(win); open(win); set(win, { error: { code: 'no-audio', message: '' } }); },
-  long: win => { calm(win); win.unison.mockTakeover(others(win)[0].id, { title: 'Khruangbin – Evan Finds the Third Room (Official Video) – YouTube', kind: 'tab', controls: null }); },
 };
 
 const strip = (win, name) => win.eval(`import('/dev/lab/strip-states.js').then(m => m.${name}())`);
@@ -103,19 +96,17 @@ const only = {
     error: ['error', win => set(win, { error: { code: 'failed', message: 'The operation is not supported.' } })],
   },
   host: {
-    alone: ['', win => { nothing(win); set(win, { stage: 'closed', devices: win.unison.state.devices.slice(0, 1) }); }],
-    step: ['', win => { other(win); set(win, { stage: 'closed' }); }],
-    through: ['', win => { other(win); set(win, { can: { tab: true, tabMute: true, mic: true, stage: false }, devices: win.unison.state.devices.map((d, i) => i === 1 ? { ...d, name: 'Dani’s notebook', kind: 'laptop', stage: 'open' } : d) }); return type(win, 'https://soundcloud.com/forss/flickermood'); }],
-    opening: ['', win => { nothing(win); set(win, { stage: 'opening' }); }],
-    firstlink: ['', win => { nothing(win); set(win, { stage: 'closed' }); return type(win, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'); }],
+    alone: ['', win => { nothing(win); set(win, { devices: win.unison.state.devices.slice(0, 1) }); }],
+    sound: ['', win => { calm(win); press(win, 'Sound'); }],
+    instead: ['', win => { nothing(win); set(win, { devices: win.unison.state.devices.slice(0, 1) }); press(win, 'Join a room instead'); }],
     tab: [''],
     silent: ['', win => set(win, { phase: 'paused' })],
     getting: ['', win => strip(win, 'getting')], tuned: ['', win => strip(win, 'tuned')], untuned: ['', win => strip(win, 'untuned')],
-    listening: ['', win => strip(win, 'listening')], together: ['', win => strip(win, 'together')], apart: ['', win => strip(win, 'apart')], failed: ['', win => strip(win, 'failed')],
+    listening: ['', async win => { press(win, 'Sound'); await strip(win, 'listening'); }], together: ['', async win => { press(win, 'Sound'); await strip(win, 'together'); }], apart: ['', win => strip(win, 'apart')], failed: ['', win => strip(win, 'failed')],
     clicks: ['', win => { set(win, { phase: 'paused' }); win.unison.tune(); }],
-    surround: ['', win => win.unison.setLayout('surround')],
-    details: ['', win => win.document.querySelectorAll('.hv-more')[1].click()],
-    delay: ['', win => { win.unison.setDelay('manual', 420); press(win, 'Delay'); }],
+    surround: ['', win => { win.unison.setLayout('surround'); press(win, 'Sound'); }],
+    details: ['', async win => { press(win, 'Sound'); await wait(200); win.document.querySelectorAll('.hv-more')[1].click(); }],
+    delay: ['', win => { win.unison.setDelay('manual', 420); press(win, 'Sound'); press(win, 'Delay'); }],
     offline: ['', win => set(win, { signal: { up: 0, total: 3 } })],
   },
   home: { home: [''] },
