@@ -156,7 +156,9 @@ const pulse = i => { const t = i % 6000 - 2000; return Math.abs(t) > 200 ? 0 : 0
 const tone = i => 0.35 * Math.sin(i * 0.0288) + 0.25 * Math.sin(i * 0.0434 + 1);
 
 // Plays `seconds` of `signal`. transit(seq, sentAt) → ms on the way, null = lost, or an array for several copies.
-async function play({ card, clock, signal = pulse, seconds, delay = 200, transit = () => 5, at = {}, flags = {}, settle = 400 }) {
+// next: { at, seq, signal, overlap }: somebody else plays from ms `at` on, numbered from `seq`; the first one is only told
+// `overlap` ms later.
+async function play({ card, clock, signal = pulse, seconds, delay = 200, transit = () => 5, at = {}, flags = {}, settle = 400, next: second = null }) {
   asSafari(card.browser.includes('safari'));
   clock ??= whole ? honestWhole : honest;
   const player = new Player({ ctx: card, clock });
@@ -168,14 +170,20 @@ async function play({ card, clock, signal = pulse, seconds, delay = 200, transit
   const pre = time + settle, air = [];
   for (; card.due < pre;) { time = card.due; card.render(); }
   const t0 = time;
-  for (let seq = 0; seq < seconds * 100; seq++) {
-    const i16 = new Int16Array(2 * FRAME);
-    for (let i = 0; i < FRAME; i++) i16[2 * i] = i16[2 * i + 1] = Math.round(signal(seq * FRAME + i) * 32767);
-    const sent = t0 + (seq + 1) * 10;
-    const way = transit(seq, sent - t0);
-    const buf = encodePacket({ seq, pts: origin + t0 + seq * 10, frames: FRAME, flags: seq === 0 || flags[seq] || 0, data: i16 }, { codec: CODEC_PCM });
-    for (const ms of way === null ? [] : [way].flat()) air.push({ at: sent + ms, buf });
-  }
+  const feed = (signal, from, first, count, extra = {}) => {
+    for (let n = 0; n < count; n++) {
+      const seq = first + n, i16 = new Int16Array(2 * FRAME);
+      for (let i = 0; i < FRAME; i++) i16[2 * i] = i16[2 * i + 1] = Math.round(signal(n * FRAME + i) * 32767);
+      const sent = t0 + from + (n + 1) * 10;
+      const way = transit(seq, sent - t0);
+      const buf = encodePacket({ seq, pts: origin + t0 + from + n * 10, frames: FRAME, flags: n === 0 || extra[seq] || 0, data: i16 }, { codec: CODEC_PCM });
+      for (const ms of way === null ? [] : [way].flat()) air.push({ at: sent + ms, buf });
+    }
+  };
+  if (second) {
+    feed(signal, 0, 0, Math.ceil((second.at + second.overlap) / 10), flags);
+    feed(second.signal, second.at, second.seq, Math.floor(seconds * 100 - second.at / 10));
+  } else feed(signal, 0, 0, seconds * 100, flags);
   air.sort((a, b) => a.at - b.at);
   const jobs = Object.entries(at).map(([ms, fn]) => ({ at: t0 + +ms, fn })).sort((a, b) => a.at - b.at);
   const end = t0 + seconds * 1000 + delay + 300;
@@ -321,17 +329,86 @@ test('needMs: one stall a minute is forgiven, one every few seconds is not, sing
   assert.ok(single.at(-1) < base + 20, `single: ${single.at(-1)}`);
 });
 
-test('a new stream clears the old one, an old packet does not clear the new one', async () => {
+// The longest silence between two moments, in ms, and whether anything clicks there.
+function between(r, from, to) {
+  const { card, out, t0 } = r, frameOf = ms => Math.round((ms + t0 - card.heardAt(0)) / 1000 / card.k * card.sampleRate);
+  let quiet = 0, longest = 0;
+  for (let i = frameOf(from); i < frameOf(to); i++) { quiet = Math.abs(out[i]) < 0.02 ? quiet + 1 : 0; longest = Math.max(longest, quiet); }
+  return { silence: longest / card.sampleRate * 1000, bend: bend(out, frameOf(from), frameOf(to)) };
+}
+
+test('a new stream: the old one is heard until it begins, and an old packet does not clear the new one', async () => {
   const flags = { 300: FLAG_START };
   const r = await play({ card: new Card({}), signal: tone, seconds: 6, delay: 400, flags, transit: seq => seq === 299 ? 60 : seq === 300 ? [5, 900] : 5 });
-  const card = r.card;
-  const frameOf = ms => Math.round((ms + r.t0 - card.heardAt(0)) / 1000 / card.k * 48000);
-  const loud = (a, b) => { let m = 0; for (let i = frameOf(a); i < frameOf(b); i++) m = Math.max(m, Math.abs(r.out[i])); return m; };
-  assert.ok(loud(2900, 3000) > 0.5);
-  assert.ok(loud(3080, 3390) < 0.001, `old sound goes on: ${loud(3080, 3390)}`);
-  assert.ok(loud(3420, 3500) > 0.5);
-  assert.ok(loud(4400, 4500) > 0.5);
-  assert.ok(bend(r.out) < NATURAL * 6);
+  const { silence, bend } = between(r, 2900, 5900);
+  assert.ok(silence < 12, `${silence} ms`); // packet 299 came after the new stream had begun: that one is missing
+  assert.ok(bend < NATURAL * 6);
+});
+
+test('somebody else takes over: no silence, no click, and in its place from the first sound on', async () => {
+  const other = i => 0.3 * Math.sin(i * 0.05 + 1);
+  for (const [o, delay, at, overlap] of [
+    [{}, 350, 3003.7, 30], [{ rate: 44100, block: 384 }, 110, 3008.1, 200], [{ browser: 'firefox' }, 1000, 2996, 0], [{}, 350, 3001, -200],
+  ]) {
+    const next = { at, seq: 550, overlap };
+    const name = JSON.stringify([o, next]);
+    const r = await play({ card: new Card(o), signal: tone, seconds: 6, delay, next: { ...next, signal: other } });
+    const { silence, bend } = between(r, 2000 + delay, 5000 + delay);
+    if (overlap >= 0) assert.ok(silence < 3, `${name}: ${silence} ms`);
+    else assert.ok(silence < -overlap, `${name}: the first one stopped early, ${silence} ms`);
+    assert.ok(bend < 0.0045, `${name}: ${bend}`); // the tone's own is 0.00075, a click has 0.1 and more
+    const p = await play({ card: new Card(o), signal: () => 0, seconds: 6, delay, next: { ...next, signal: pulse } });
+    const found = pulsesOf({ ...p, t0: p.t0 + at }, delay);
+    assert.ok(found[0].k === 0, name);
+    assert.ok(found.length > 20 && worst(found) < 0.5, `${name}: ${worst(found)}`);
+  }
+});
+
+test('the host is reloaded and counts from 0 again: heard at once, also after a short stream, and the old one stays out', async () => {
+  const other = () => 0.3;
+  const GONE = 1200; // ms, quick for a page that loads again
+  for (const at of [1500, 3000, 8000]) for (const isLost of [false, true]) {
+    let second = false;
+    const r = await play({
+      card: new Card({}), signal: tone, seconds: at / 1000 + 4, delay: 350, next: { at, seq: 0, overlap: -GONE, signal: other },
+      // Two old ones arrive only after the new stream has begun. The packet that says "starts" may be lost.
+      transit: (seq, sent) => {
+        if (seq === 0 && sent > 100) second = true;
+        if (second) return seq === 0 && isLost ? null : 5;
+        return [(at - GONE) / 10 - 1, (at - GONE) / 10 - 25].includes(seq) ? at + 200 - sent : 5;
+      },
+    });
+    const { card, out, t0 } = r, level = ms => out[Math.round((ms + t0 - card.heardAt(0)) / 1000 / card.k * 48000)];
+    const name = `after ${at} ms${isLost ? ', first packet lost' : ''}`;
+    for (let ms = at + 350 + 45; ms < at + 3500; ms += 7) assert.ok(Math.abs(level(ms) - 0.3) < 0.01, `${name}: ${level(ms)} at ${ms - at}`);
+  }
+});
+
+// 25 December, in a real room: something new was chosen after a while of silence, and nobody heard it for four seconds.
+test('a new stream after a pause of any length is heard from its first sample', async () => {
+  for (const pause of [500, 1600, 3000, 8000, 21_000]) {
+    const at = 2000 + pause;
+    const r = await play({ card: new Card({}), signal: tone, seconds: at / 1000 + 4, delay: 350, next: { at, seq: 450, overlap: -pause, signal: pulse } });
+    const found = pulsesOf({ ...r, t0: r.t0 + at }, 350).filter(p => p.k > -1);
+    assert.ok(found[0].k === 0, `after ${pause} ms: the first one heard is number ${found[0].k}`);
+    assert.ok(found.length > 28 && worst(found) < 0.3, `after ${pause} ms: ${found.length}, ${worst(found)}`);
+  }
+});
+
+test('two take over in the same moment: the last one is heard', async () => {
+  const seen = [];
+  const r = await play({
+    card: new Card({}), signal: tone, seconds: 6, delay: 350, next: { at: 3000, seq: 550, overlap: 20, signal: () => 0.2 },
+    at: { 3050: ({ player }) => {
+      for (let n = 0; n < 200; n++) {
+        const i16 = new Int16Array(2 * FRAME).fill(0.4 * 32767);
+        player.push(encodePacket({ seq: 1000 + n, pts: seen.t0 + 3040 + n * 10, frames: FRAME, flags: n ? 0 : FLAG_START, data: i16 }, { codec: CODEC_PCM }));
+      }
+    } },
+    ...{ settle: 400, transit: seq => { seen.t0 ??= origin + time; return seq > 552 ? null : 5; } },
+  });
+  const { card, out, t0 } = r, at = ms => out[Math.round((ms + t0 - card.heardAt(0)) / 1000 / card.k * 48000)];
+  assert.ok(Math.abs(at(3500) - 0.4) < 0.01 && Math.abs(at(5000) - 0.4) < 0.01, `${at(3500)} ${at(5000)}`);
 });
 
 test('the phone sleeps for five seconds, and another speaker is chosen on the way', async () => {

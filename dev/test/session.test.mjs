@@ -36,7 +36,7 @@ let l, relay;
 before(async () => { relay = await startRelay(); l = await lab({ quiet: true }); });
 after(async () => { await l?.close(); await relay?.stop(); });
 
-async function page(code, { phone = false, name } = {}) {
+async function page(code, { phone = false, name, url = relay.url } = {}) {
   const context = await l.browser.createBrowserContext(); // storage of its own, like another device
   const p = l.watch(await context.newPage());
   if (phone) await p.setUserAgent(PHONE);
@@ -48,7 +48,7 @@ async function page(code, { phone = false, name } = {}) {
     else if (pathname === '/js/sync/check.js') js(CHECK);
     else r.continue();
   });
-  await p.goto(`${l.url}/index.html?lab${code ? '' : '&host'}&relay=${encodeURIComponent(relay.url)}${code ? '#' + code : ''}`);
+  await p.goto(`${l.url}/index.html?lab${code ? '' : '&host'}&relay=${encodeURIComponent(url)}${code ? '#' + code : ''}`);
   await p.waitForFunction('window.unison');
   await p.evaluate(() => { window.wishes = []; let was; unison.subscribe(s => { if (s.wish?.state !== was) wishes.push(was = s.wish?.state); }); });
   if (code) {
@@ -204,4 +204,90 @@ test('clicks need two devices that can be heard', { timeout: 60_000 }, async t =
   await host.evaluate('unison.tune()');
   assert.deepEqual([await get(host, 'tuning.step'), await get(host, 'tuning.message')], ['failed', 'alone']);
   assert.equal(await get(host, 'devices[0].tuned'), false);
+});
+
+const kept = p => p.evaluate(() => { const { name, color, role, trim, layout, gain } = unison.state; return { name, color, role, trim, layout, gain }; });
+const orphans = pages => Promise.all(pages.map(p => until(p, "unison.state.orphan && unison.state.phase === 'lost'", 15_000)));
+
+test('the host is gone: two tap at once, one carries on, everything is kept; then that one goes as well', { timeout: 120_000 }, async t => {
+  const [host, a, b, c] = await room(t, { name: 'Mia', phone: true }, { name: 'Jonas', phone: true }, { name: 'Ada', phone: true });
+  await host.evaluate(() => {
+    const id = name => unison.state.devices.find(d => d.name === name).id;
+    unison.setDevice(id('Mia'), { x: -0.8, y: -0.6, trim: 7 });
+    unison.setDevice(id('Jonas'), { role: 'sub', gain: 0.5 });
+    unison.setDevice(id('Ada'), { x: 0.8, y: 0.7, name: 'Kitchen' });
+    unison.setLayout('surround');
+  });
+  await until(c, "unison.state.name === 'Kitchen' && unison.state.layout === 'surround'");
+  await new Promise(r => setTimeout(r, 1500)); // everybody hears what to keep at most a second later
+  const before = await Promise.all([a, b, c].map(kept));
+  assert.equal(before[0].trim, 7);
+  await a.evaluate("unison.chooseSource('test')");
+  await until(c, "unison.state.phase === 'playing'");
+  const hostName = await get(host, 'devices[0].name');
+
+  await host.goto('about:blank');
+  await orphans([a, b, c]);
+  await Promise.all([a, b].map(p => p.evaluate('unison.carryOn()')));
+  await until(c, "!unison.state.orphan && unison.state.phase === 'playing'");
+  for (const p of [a, b]) await until(p, "unison.state.phase === 'playing' && unison.state.playing.name === 'Mia'");
+  await new Promise(r => setTimeout(r, 2500)); // whoever was second has noticed by now
+  const hubs = await Promise.all([a, b, c].map(p => get(p, 'hub')));
+  assert.equal(hubs.filter(Boolean).length, 1, JSON.stringify(hubs));
+  assert.deepEqual(await Promise.all([a, b, c].map(kept)), before);
+  const holder = [a, b][hubs.indexOf(true)], other = [a, b][hubs.indexOf(false)], names = ['Mia', 'Jonas'];
+  assert.equal(await get(c, 'hostName'), names[hubs.indexOf(true)]);
+  assert.deepEqual((await get(holder, 'devices')).map(d => d.state === 'away').filter(Boolean).length, 1, 'only the first host is missing');
+  assert.ok((await get(c, 'devices')).some(d => d.name === hostName && d.state === 'away'));
+
+  // Everything goes on as before: somebody takes over, the buttons, a new name.
+  await c.evaluate("unison.chooseSource('test')");
+  for (const p of [a, b]) await until(p, "unison.state.playing?.name === 'Kitchen' && unison.state.source === null");
+  await holder.evaluate("unison.setName('Boss')");
+  await until(c, "unison.state.hostName === 'Boss'");
+  await holder.evaluate("unison.chooseSource('test')");
+  await until(c, "unison.state.playing?.name === 'Boss' && unison.state.source === null");
+
+  await holder.evaluate('unison.detach()');
+  assert.equal(await get(holder, 'hub'), false);
+  await orphans([other, c]);
+  await c.evaluate('unison.carryOn()');
+  await until(other, "unison.state.hostName === 'Kitchen' && unison.state.phase === 'quiet'");
+  // The one that left attaches again, like anybody.
+  holder.evaluate('unison.attach()');
+  await until(holder, "unison.state.phase === 'quiet' && unison.state.hostName === 'Kitchen' && !unison.state.hub");
+});
+
+test('a page that was loaded again can carry on, and a reloaded host gets its room back when nobody did', { timeout: 120_000 }, async t => {
+  const [host, a, b] = await room(t, { name: 'Mia', phone: true }, { name: 'Jonas', phone: true });
+  await host.reload();
+  await host.waitForFunction('window.unison', { polling: 50 });
+  for (const p of [a, b]) await until(p, "unison.state.phase === 'quiet'");
+  assert.deepEqual([await get(a, 'orphan'), await get(host, 'hub')], [false, true]);
+
+  await host.goto('about:blank');
+  await a.reload();
+  await a.waitForFunction('window.unison', { polling: 50 });
+  a.evaluate('unison.attach()');
+  await orphans([a, b]);
+  await a.evaluate('unison.carryOn()');
+  await until(b, "unison.state.phase === 'quiet' && unison.state.hostName === 'Mia'");
+
+  await host.goBack();
+  await host.waitForFunction("window.unison && document.body.dataset.view === 'sat'", { polling: 50, timeout: 10_000 });
+  host.evaluate('unison.attach()');
+  await until(host, "unison.state.phase === 'quiet' && unison.state.hostName === 'Mia'");
+});
+
+test('nobody offers to carry on while the meeting points are out of reach: it may only be this device', { timeout: 90_000 }, async t => {
+  const own = await startRelay();
+  t.after(() => own.stop());
+  const host = await page('', { url: own.url }), a = await page(await get(host, 'room'), { name: 'Mia', phone: true, url: own.url });
+  t.after(() => Promise.all([host, a].map(p => p.browserContext().close().catch(() => {}))));
+  await own.stop();
+  await new Promise(r => setTimeout(r, 1500));
+  await host.goto('about:blank');
+  await until(a, "unison.state.phase === 'lost'");
+  await new Promise(r => setTimeout(r, 8000));
+  assert.equal(await get(a, 'orphan'), false);
 });

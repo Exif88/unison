@@ -97,16 +97,17 @@
 //   attach({ name? })               // call from a tap: it unlocks the sound. chooseSource() before that attaches as well
 //   detach()   setGain(0..1)   setMuted(bool)   setTrim(ms)
 //
-// WHEN THE DEVICE THAT HOLDS THE ROOM TOGETHER IS GONE: NOT BUILT YET, it comes after everything above. Nothing happens by
-// itself. The others get
-//   orphan    boolean, satellites only, missing until it is built: the room has nobody any more who holds it together. True
-//             only together with phase 'lost', some seconds after the last word from that device. It turns false by itself
-//             when somebody else carries on or the device comes back
+// WHEN THE DEVICE THAT HOLDS THE ROOM TOGETHER IS GONE. Nothing happens by itself. On a satellite
+//   orphan    boolean: the room has nobody any more who holds it together. Only together with phase 'lost', about 5 seconds after
+//             that. Never when it is only this device that is cut off. False again by itself when somebody else carries on or
+//             the device comes back. True also after a reload of a page that was in the room before
 //   carryOn() // call from a tap ("Carry on from here"): this device holds the room together from then on, under the same
-//             code, with places, names, colours and trims kept. The others find it by themselves. When two tap, the first
-//             one wins and the other one simply joins
-// After carryOn() the page and its session stay as they are, only `hub` turns true. app.js decides from the address which page
-// is shown, as before. The device that comes back later joins like any other: app.js then shows it the satellite page.
+//             code; places, names, colours, trims, layout and delay are kept. The others find it by themselves within about a
+//             second. What a satellite plays goes on. When two tap, the first one wins and the other one simply joins
+// The page and its session stay as they are: `hub` turns true, hostName is its own name, everything else goes on, also the
+// actions. Those who were there before are in devices as 'away' until they are back. A device that comes back later joins like
+// any other: its host page turns into the satellite page (app.js: session.onmoved), attached at once or with phase 'ready' when
+// the browser wants a tap first.
 import { COLORS } from '../config.js';
 import { roleForPosition } from '../audio/mix.js';
 
@@ -317,7 +318,7 @@ export function mockSatSession({ room = 'K7MX2P', phase = 'ready', kind = 'phone
     phase, room, name: 'Mia’s iPhone', kind, color: COLORS[1].hex, colorId: COLORS[1].id, hostName: 'Notebook', hub: false,
     role: 'all', layout: 'party', gain: 0.8, muted: false, trim: 0, delay: 350, inSync: phase === 'playing',
     errorMs: 0.4, rtt: 4.1, bufferMs: 290, outLatencyMs: 22, needMs: 51, lost: 0, codec: 'opus', path: 'direct',
-    others: 4, identify: 0, dataMB: 0, error: null, tuned: false, lineup: null,
+    others: 4, identify: 0, dataMB: 0, error: null, tuned: false, lineup: null, orphan: false,
     devices: attached ? devices : devices.slice(0, 1), playing: phase === 'playing' ? tabOf(devices[1]) : null, source: null, wish: null, asked: null, stage: 'closed',
     can: { tab: here, tabMute: here, mic: true, stage: here },
   });
@@ -329,6 +330,16 @@ export function mockSatSession({ room = 'K7MX2P', phase = 'ready', kind = 'phone
         if (p === 'syncing') s.set({ devices, playing: tabOf(devices[1]) });
         await wait(900);
       }
+    },
+    // Only here: the device that holds the room together is gone.
+    mockOrphan() {
+      s.set({ phase: 'lost', orphan: true, inSync: false, source: null, playing: null, wish: null, devices: s.state.devices.map(d => d.self ? d : { ...d, state: 'away' }) });
+    },
+    async carryOn() {
+      if (!s.state.orphan) return;
+      s.set({ phase: 'quiet', orphan: false, hub: true, hostName: s.state.name });
+      await wait(900);
+      s.set({ devices: s.state.devices.map((d, i) => i > 1 ? { ...d, state: 'ok' } : d) }); // the first one stays away
     },
     detach() { s.set({ phase: 'detached', source: null, playing: null, wish: null, devices: s.state.devices.slice(0, 1) }); },
     setGain(gain) { s.set({ gain }); }, setMuted(muted) { s.set({ muted }); },

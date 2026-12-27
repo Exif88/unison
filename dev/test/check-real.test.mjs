@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { listen } from '../../js/sync/arrivals.js';
+import { listen, tellApart } from '../../js/sync/arrivals.js';
 
 const WHAT = [
   ['real-mac', [249.3]], ['real-phone', [253.9]], ['real-original-and-phone', [63.85, 253.9]],
@@ -26,6 +26,21 @@ for (const [name, truth, why] of WHAT) {
         assert.equal(sure.length, truth.length, sure.join());
         truth.forEach((ms, i) => assert.ok(Math.abs(sure[i] - ms) < 0.3, `${sure[i]} instead of ${ms}`));
       } else { assert.equal(r.why, why); assert.deepEqual(sure, []); }
+    }
+  });
+}
+
+// Three presses of "line up" in the lab (dev/lab/lineup-many.mjs) on rooms that were in line already. The phone was taken to be
+// up to 0.9 ms early each time: the foot of its click, instead of the click.
+for (const i of [0, 1, 2]) {
+  const file = new URL(`../out/check/foot-${i}.json`, import.meta.url);
+  test(`foot-${i}: the click counts, not its foot`, { skip: !existsSync(file) && 'not on this computer' }, t => {
+    const back = text => new Float32Array(Uint8Array.from(Buffer.from(text, 'base64')).buffer);
+    for (const { mic, ref, rate, turns } of JSON.parse(readFileSync(file, 'utf8')).jobs.filter(j => j.turns)) {
+      const r = tellApart({ mic: back(mic), ref: back(ref), rate, turns });
+      t.diagnostic(r.parts.map(p => `${p.id} ${p.ms?.toFixed(2)} (${p.confidence.toFixed(2)})`).join(', '));
+      const sure = r.parts.filter(p => p.confidence === 1);
+      assert.ok(sure.length > 1 && r.spreadMs < 0.2, `${r.spreadMs} ms apart`);
     }
   });
 }

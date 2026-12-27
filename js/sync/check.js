@@ -8,7 +8,7 @@
 //               close together they are.
 // lineUpByEar   the whole thing: finds out who is where, moves the late ones, and listens once more. The normal way of
 //               tuning; the chirps (tuning.js) are for when nothing plays.
-import { merge } from './arrivals.js';
+import { merge, spreadOf } from './arrivals.js';
 import { getMic, trimsFrom, TuningError } from './tuning.js';
 
 // reference: the music as this device has it, from before its volume and mute: player.reference (js/audio/player.js). Any
@@ -62,18 +62,26 @@ const SLOW = 750;      // of them the first ones do not count: the word has to g
 export async function whoIsWho({ check, devices, delay = 100 }) {
   const stream = check.micStream || await getMic(); // one for both times: a browser may ask again
   try {
-    const options = { ...check, micStream: stream };
-    const first = await takeTurns(options, devices, delay, 0);
-    // A second turn is for those of whom there was a trace. Music that repeats itself still does so then.
-    const open = first.parts.filter(p => ['noisy', 'echo', 'moving'].includes(p.why)), sure = first.parts.filter(p => p.confidence === 1);
-    if (!open.length) return first;
-    const measure = sure.length ? [sure.reduce((a, p) => p.level > a.level ? p : a).id] : [];
-    const again = [...measure, ...open.map(p => p.id)];
-    const second = await takeTurns(options, devices.filter(d => again.includes(d.id)), delay, turnsMs(devices.length, delay));
-    return merge(first, second);
+    let before = 0;
+    return await twice(devices, async list => {
+      const answer = await takeTurns({ ...check, micStream: stream }, list, delay, before);
+      before += turnsMs(list.length, delay);
+      return answer;
+    });
   } finally {
     if (!check.micStream) for (const t of stream.getTracks()) t.stop();
   }
+}
+
+// take(devices) → what tellApart says when these fall silent in turn. A second turn is for those of whom there was a trace,
+// together with one who is certain, to measure by. Music that repeats itself still does so then.
+async function twice(devices, take) {
+  const first = await take(devices);
+  const open = first.parts.filter(p => ['noisy', 'echo', 'moving'].includes(p.why)), sure = first.parts.filter(p => p.confidence === 1);
+  if (!open.length) return first;
+  const measure = sure.length ? [sure.reduce((a, p) => p.level > a.level ? p : a).id] : [];
+  const again = [...measure, ...open.map(p => p.id)];
+  return merge(first, await take(devices.filter(d => again.includes(d.id))));
 }
 
 const turnsMs = (count, delay) => TOGETHER + delay + count * HOLD + 100;
@@ -119,6 +127,7 @@ export function trimsFromCheck(parts, currentTrims = {}) {
 const SETTLE = 1000;  // ms until everybody has moved and is heard in the new place
 const AGAIN = 3;      // s
 const WORTH = 0.5;    // ms: closer than this nobody hears, and nobody is moved for it
+const IN_LINE = 1;    // ms: further apart than this afterwards, and it did not work
 
 // devices: [{ id, name, trim, mute(bool), setTrim(ms) }], only those that play right now. The music goes on; one device after
 // the other is silent for a moment, never all of them. Takes about 13 s for two devices and 15 for three,
@@ -137,45 +146,59 @@ const WORTH = 0.5;    // ms: closer than this nobody hears, and nobody is moved 
 //              everybody was put back. 'alone' = one device has nobody to be compared with
 // Rejects like checkByEar. Nobody stays silent then, and nobody moved.
 export async function lineUpByEar({ ctx, reference, micStream, now, devices, signal, onprogress = () => {} }) {
-  const before = Object.fromEntries(devices.map(d => [d.id, d.trim || 0]));
-  if (devices.length < 2) return { changed: false, spreadMs: null, beforeMs: null, parts: [], trims: before, why: 'alone' };
   signal?.throwIfAborted();
-  const stream = micStream || await getMic(); // one for both times: a browser may ask again, or show that it listens
-  let listened = 0;
-  const set = trims => { for (const d of devices) if (trims[d.id] !== d.now) { d.setTrim(trims[d.id]); d.now = trims[d.id]; } };
-  devices = devices.map(d => ({ id: d.id, now: before[d.id], mute: m => d.mute(m), setTrim: ms => d.setTrim(ms) }));
-  let sure = false;
+  if (devices.length < 2) return conductLineUp({ devices });
+  const stream = micStream || await getMic(); // one for all: a browser may ask again, or show that it listens
+  const options = { ctx, reference, micStream: stream, now, signal }, last = SETTLE + AGAIN * 1000;
+  let before = 0;
   try {
-    const options = { ctx, reference, micStream: stream, now, signal };
-    const who = await whoIsWho({ check: { ...options, onprogress: p => { listened = p.total; onprogress({ ...p, total: p.total + SETTLE + AGAIN * 1000 }); } }, devices });
-    const parts = who.parts.map(({ print, ...p }) => p), known = who.parts.filter(p => p.heard && p.confidence === 1);
-    const spread = known.length > 1 ? spreadOf(known) : null;
-    const same = why => ({ changed: false, spreadMs: spread, beforeMs: spread, parts, trims: before, why });
-    if (known.length < 2 || who.why === 'repeats') return same(who.why);
-    const trims = Object.fromEntries(Object.entries(trimsFromCheck(who.parts, before)).map(([id, ms]) => [id, Math.round(ms * 10) / 10]));
-    if (devices.every(d => Math.abs(trims[d.id] - before[d.id]) < WORTH)) { sure = true; return same(who.why); }
-
-    set(trims);
-    const heardAt = listened + SETTLE, total = heardAt + AGAIN * 1000;
-    onprogress({ step: 'checking', id: null, done: listened, total });
-    const sound = await record({
-      ...options, seconds: AGAIN, wait: SETTLE / 1000,
-      onframes: frames => onprogress({ step: 'checking', id: null, done: heardAt + frames / ctx.sampleRate * 1000, total }),
+    return await conductLineUp({
+      devices,
+      async take(list) {
+        const answer = await takeTurns({ ...options, onprogress: p => onprogress({ ...p, total: p.total + last }) }, list, 100, before);
+        before += turnsMs(list.length, 100);
+        return answer;
+      },
+      async confirm(places) {
+        const total = before + last;
+        onprogress({ step: 'checking', id: null, done: before, total });
+        const sound = await record({
+          ...options, seconds: AGAIN, wait: SETTLE / 1000,
+          onframes: frames => onprogress({ step: 'checking', id: null, done: before + SETTLE + frames / ctx.sampleRate * 1000, total }),
+        });
+        onprogress({ step: 'thinking', id: null, done: total, total });
+        return think({ ...sound, rate: ctx.sampleRate, devices: places }, signal);
+      },
     });
-    onprogress({ step: 'thinking', id: null, done: total, total });
-    const places = known.map(({ id, ms, print }) => ({ id, ms: ms + trims[id] - before[id], print }));
-    const after = await think({ ...sound, rate: ctx.sampleRate, devices: places }, signal);
-    const spreadMs = after.clear ? after.spreadMs : null;
-    if (spreadMs !== null && spreadMs > Math.max(spread, 1.5)) return same('worse');
-    sure = true;
-    return { changed: true, spreadMs, beforeMs: spread, parts, trims, why: who.why };
   } finally {
-    if (!sure) set(before);
     if (!micStream) for (const t of stream.getTracks()) t.stop();
   }
 }
 
-const spreadOf = parts => Math.max(...parts.map(p => p.ms)) - Math.min(...parts.map(p => p.ms));
+// The decisions in it, without a microphone. take: as in twice(). confirm(places) → what findAgain says about everybody
+// playing in the new place, places: [{ id, ms, print }].
+export async function conductLineUp({ devices, take, confirm }) {
+  const before = Object.fromEntries(devices.map(d => [d.id, d.trim || 0])), now = { ...before };
+  if (devices.length < 2) return { changed: false, spreadMs: null, beforeMs: null, parts: [], trims: before, why: 'alone' };
+  const set = trims => { for (const d of devices) if (trims[d.id] !== now[d.id]) { d.setTrim(trims[d.id]); now[d.id] = trims[d.id]; } };
+  let good = false;
+  try {
+    const who = await twice(devices, take);
+    const parts = who.parts.map(({ print, ...p }) => p), known = who.parts.filter(p => p.confidence === 1);
+    const spread = known.length > 1 ? spreadOf(known) : null;
+    const same = why => ({ changed: false, spreadMs: spread, beforeMs: spread, parts, trims: before, why });
+    if (known.length < 2 || who.why === 'repeats') return same(who.why);
+    const trims = Object.fromEntries(Object.entries(trimsFromCheck(who.parts, before)).map(([id, ms]) => [id, Math.round(ms * 10) / 10]));
+    if (devices.every(d => Math.abs(trims[d.id] - before[d.id]) < WORTH)) return same(who.why);
+    set(trims);
+    const after = await confirm(known.map(({ id, ms, print }) => ({ id, ms: ms + trims[id] - before[id], print })));
+    if (!after.clear || after.spreadMs > IN_LINE) return same('worse');
+    good = true;
+    return { changed: true, spreadMs: after.spreadMs, beforeMs: spread, parts, trims, why: who.why };
+  } finally {
+    if (!good) set(before); // also when somebody pressed Cancel
+  }
+}
 
 // ---- recording ---------------------------------------------------------------------------------------------------
 

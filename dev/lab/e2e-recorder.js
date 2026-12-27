@@ -66,3 +66,26 @@ export function noise({ name, rms, seconds, seed }) {
   }
   return new File([v.buffer], name + '.wav', { type: 'audio/wav' });
 }
+
+// Every page takes its time from the computer's clock at the moment it was opened, and that clock is corrected now and then:
+// two pages may be milliseconds apart. This says by how much, without asking Unison. ask() → what to add to the time of page
+// `to` to get ours; the other page has called answer(its number) before.
+const clockChannel = () => new BroadcastChannel('e2e-clock');
+export async function answer(me) {
+  const { now } = await import('../../js/time.js');
+  const ch = clockChannel();
+  ch.onmessage = ({ data }) => { if (data.to === me) ch.postMessage({ back: data.n, at: now() }); };
+}
+export async function ask(to) {
+  const { now } = await import('../../js/time.js');
+  const ch = clockChannel();
+  let best = Infinity, off = NaN;
+  for (let n = 0; n < 60; n++) {
+    const t0 = now();
+    const at = await new Promise(done => { ch.onmessage = ({ data }) => { if (data.back === n) done(data.at); }; ch.postMessage({ to, n }); });
+    const t1 = now();
+    if (t1 - t0 < best) { best = t1 - t0; off = (t0 + t1) / 2 - at; }
+  }
+  ch.close();
+  return { off, within: best / 2 };
+}

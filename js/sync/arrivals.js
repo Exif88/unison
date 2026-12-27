@@ -576,20 +576,35 @@ function steady(p, room) {
 
 // ---- who is who --------------------------------------------------------------------------------------------------
 
+// The limits below were picked in simulated living rooms (dev/test/check-room.mjs), so that hardly any name is wrong.
 const PRESENT = 4;   // standard deviations by which a part has to get weaker when a device falls silent...
-// The next three were picked from 660 names given in simulated rooms: 237 pass all of them, 2 of those were wrong. Without
-// them 90 were.
-const CERTAIN = 10;  // ...and by so many nobody needs to doubt it,
-const WITH_ALL = 3;  // or by so many where the loudest device begins: then it is in line with it. In simulated rooms, 48 devices that
-                     // could not be silenced never got beyond 1.4 there; of 192 that could, three in four got beyond 2.9
-const AUDIBLE = 45;  // if the loudest part stands out this much
-const TONAL = 0.14;  // and the music resembles itself no more than this a few ms later
-const DIRECT = 0.4;  // a device's first sound may be this weak against its loudest wall
-const LEAST = 0.03;  // no amount is known better than this
-const TOO = 2.5;     // standard deviations by which the part at an earlier first sound has to get weaker too
+const CERTAIN = 6;   // ...and by so many nobody needs to doubt it
+const WITH_ALL = 3;  // or by so many where the loudest device begins: then it is in line with it. 48 devices that could not be
+                     // silenced never got beyond 1.4 there; of 192 that could, three in four got beyond 2.9
+const TOO = 2.5;     // or by so many at an earlier first sound, when a later part has given the device away already
+const WORTH_MS = 0.5; // closer than this counts as in line
 const HINT = 2;      // less than this is no trace of a device
-const MOVING = 0.25; // of a part
+const WIDTH = 2.5;   // ms: a weaker sound this close before a stronger one may be the foot of the same click
+const SMALL = 4;     // ms: whoever is closer to the loudest one than this, but not in line, needs better proof
+const LEAST = 0.03;  // no amount of a part is known better than this
+const AUDIBLE = 45;  // times the noise the loudest part has to stand out
+const TONAL = 0.14;  // the music must not resemble itself more than this a few ms later
+const DIRECT = 0.4;  // a device's first sound may be this weak against its loudest wall
+const MOVING = 0.25; // of a part: so much more or less than anybody's silence explains
 const LEFT = 0.3;    // what no silence took away and is this strong against the loudest device plays by itself
+
+// Of several things that are wrong, the one to tell.
+const FIRST = ['moving', 'repeats', 'echo', 'noisy', 'unheard'];
+function verdict(parts) {
+  const why = FIRST.find(w => parts.some(p => p.why === w)) || '';
+  return { clear: !why, why };
+}
+
+// From the first to the last of those who were heard for certain.
+export function spreadOf(parts) {
+  const at = parts.filter(p => p.confidence === 1).map(p => p.ms);
+  return at.length ? Math.max(...at) - Math.min(...at) : 0;
+}
 
 // The same kind of recording, but in some stretches of it one device was silent. turns: [{ id, from, to }] in ms of the
 // recording; id = who was silent then, null = nobody. The parts that get weaker without a device are that device, walls
@@ -674,7 +689,7 @@ export function tellApart({ mic, ref, rate, turns }) {
   const repeats = loudest.rival >= RIVAL || loudest.wave > TONAL, trust = (repeats || moving ? 0.3 : 1) * Math.min(1, loudest.own / AUDIBLE);
   // Where the loudest begins: its first strong sound, not a wall that happens to be louder.
   const front = found.find(p => p.ms <= loudest.ms && loudest.ms - p.ms < ALONG_MS && p.size > DIRECT * loudest.size);
-  const parts = [], doubts = new Set(moving ? ['moving'] : repeats ? ['repeats'] : []);
+  const parts = [];
   single.forEach(({ id, room, much }, j) => {
     const others = zones.filter(z => z.id !== id);
     const mine = found.map((p, i) => ({ ...p, size: p.size * share[i][j + 1], own: share[i][j + 1] / share[i].reduce((a, v) => a + v, 1e-9), sure: share[i][j + 1] / Math.sqrt(much[i].sd ** 2 + 1 / others.reduce((a, z) => a + z.much[i].sd ** -2, 0)) }));
@@ -683,7 +698,6 @@ export function tellApart({ mic, ref, rate, turns }) {
     const top = mine.filter(p => p.sure > PRESENT).sort((a, b) => b.size - a.size)[0] || common;
     if (!top) {
       const why = moving ? 'moving' : mine.some(p => p.sure > HINT) ? 'noisy' : 'unheard'; // a trace of it, or nothing at all
-      doubts.add(why);
       parts.push({ id, ms: null, level: 0, confidence: 0, heard: false, why });
       return;
     }
@@ -700,30 +714,37 @@ export function tellApart({ mic, ref, rate, turns }) {
     };
     // Earlier ones: a first sound if that part really got weaker without the device. Otherwise the difference may only show
     // how much a loud neighbour happened to vary. Then the other stretches say whether it belongs there.
-    const earlier = only.filter(p => p.ms < near.ms - 0.9 && near.ms - p.ms < ALONG_MS && p.size >= DIRECT * near.size);
+    const before = only.filter(p => p.ms < near.ms && near.ms - p.ms < ALONG_MS), loudOne = Math.max(near.size, ...before.map(p => p.size));
+    const foot = p => [near, ...before].some(q => q.ms > p.ms && q.ms - p.ms < WIDTH && q.size > 1.25 * p.size);
+    const sameClick = p => near.ms - p.ms < 0.9 || near.ms - p.ms < WIDTH && p.size < 0.8 * near.size;
+    const earlier = before.filter(p => p.size >= DIRECT * loudOne && !foot(p) && !sameClick(p));
     const weaker = p => mine.some(q => Math.abs(q.ms - p.ms) < 0.9 && q.sure > TOO);
     const first = earlier.find(weaker) || near;
     const doubtful = earlier.filter(p => p.ms < first.ms), likely = doubtful.find(belongs);
     // No device is in two places. The other one belongs to somebody who left when this one fell silent.
     const torn = mine.some(p => p.sure > PRESENT && p.size > DIRECT * top.size && (p.ms < first.ms - 3 || p.ms > first.ms + ALONG_MS));
-    const confidence = (Math.abs(first.ms - front.ms) < 1 ? 1 : Math.min(1, top.sure / CERTAIN)) * trust * (torn ? 0.3 : doubtful.length ? 0.5 : 1);
-    const why = moving || torn ? 'moving' : repeats ? 'repeats' : doubtful.length ? 'echo' : confidence < 1 ? 'noisy' : '';
-    if (why) doubts.add(why);
+    // A little beside the loudest one: only if nothing of this device is there. Otherwise it is in line, and what we found is a
+    // wall close by or the rest of the click.
+    const beside = Math.abs(first.ms - front.ms) >= WORTH_MS && Math.abs(first.ms - front.ms) < SMALL && (
+      mine.some(p => p.place === front.place && p.sure > TOO)
+      || only.some(p => Math.abs(p.ms - front.ms) < 0.5 && Math.abs(p.ms - first.ms) > 0.5 && p.size > 0.5 * first.size));
+    const confidence = (Math.abs(first.ms - front.ms) < 1 ? 1 : Math.min(1, top.sure / CERTAIN)) * trust * (torn ? 0.3 : doubtful.length || beside ? 0.5 : 1);
+    const why = moving || torn ? 'moving' : repeats ? 'repeats' : doubtful.length || beside ? 'echo' : confidence < 1 ? 'noisy' : '';
     // How this device sounds here, its walls included: enough to find it again without silencing anybody.
     const begin = Math.round(first.place - 2 * per), print = new Float32Array(Math.round((2 + ALONG_MS) * per));
     whole.taps.forEach((t, k) => {
       const at = t - begin, g = groups.findIndex(h => h[k]);
       if (at >= 0 && at < print.length && g >= 0) print[at] = whole.h[k] * share[g][j + 1];
     });
-    parts.push({ id, ms: first.ms, level: loud * first.size, confidence, heard: true, why, maybe: doubtful.length ? likely?.ms ?? null : first.ms, print });
+    parts.push({ id, ms: first.ms, level: loud * first.size, confidence, heard: true, why, maybe: doubtful.length || beside ? likely?.ms ?? null : first.ms, print });
   });
-  const heard = parts.filter(p => p.heard), at = heard.map(p => p.ms), strongest = Math.max(...heard.map(p => p.level)) / loud;
+  const at = parts.filter(p => p.heard).map(p => p.ms), strongest = Math.max(0, ...parts.map(p => p.level)) / loud;
   const alone = [];
   found.map((p, i) => ({ ms: p.ms, size: p.size * share[i][0] })).sort((a, b) => b.size - a.size).forEach(({ ms, size }) => {
     if (size > LEFT * strongest && ![...at, ...alone.map(p => p.ms)].some(t => ms > t - 3 && ms < t + ALONG_MS)) alone.push({ ms, level: loud * size });
   });
   return {
-    parts, others: alone, spreadMs: at.length ? Math.max(...at) - Math.min(...at) : 0, clear: !doubts.size, why: [...doubts][0] || '',
+    parts, others: alone, spreadMs: spreadOf(parts), ...verdict(parts),
     noise: loud * Math.sqrt(Math.max(0, 1 - whole.share)),
   };
 }
@@ -820,8 +841,7 @@ export function merge(first, second) {
     if (b && weak(p) && weak(q) && p.maybe !== null && q.maybe !== null && Math.abs(off) < SAME) return { ...p, ms: p.maybe + off / 2, confidence: 1, why: '' };
     return p.confidence >= q.confidence ? p : here;
   });
-  const at = parts.filter(p => p.confidence === 1).map(p => p.ms), open = parts.find(p => p.why);
-  return { ...first, parts, spreadMs: at.length ? Math.max(...at) - Math.min(...at) : 0, clear: !open, why: open?.why || '' };
+  return { ...first, parts, spreadMs: spreadOf(parts), ...verdict(parts) };
 }
 
 // ---- finding them again ------------------------------------------------------------------------------------------
@@ -884,6 +904,11 @@ export function findAgain({ mic, ref, rate, devices }) {
     const l = explained(at.with(i, Math.max(middle - near, at[i] - 1))), r = explained(at.with(i, Math.min(middle + near, at[i] + 1))), bend = l - 2 * most + r;
     return { id, ms: devices[i].ms + (at[i] + base[i] - places[i] + (bend < 0 ? 0.5 * (l - r) / bend : 0)) / per };
   });
-  const ms = parts.map(p => p.ms), clear = most > FIT * room.share * room.whole;
-  return { parts, spreadMs: Math.max(...ms) - Math.min(...ms), clear, why: clear ? '' : 'noisy', fit: most / (room.share * room.whole) };
+  const ms = parts.map(p => p.ms), spreadMs = Math.max(...ms) - Math.min(...ms);
+  // A mistake in a name is also in its print, and looks right here. So a second opinion from one who knows neither: does
+  // anybody play beside the others, further away than we would say?
+  const seen = judge(room, 1, 0).answer.parts.filter(p => p.confidence === 1);
+  const beside = seen.some(p => seen.some(q => p.ms - q.ms > spreadMs + 0.8 && p.ms - q.ms < ALONG_MS));
+  const clear = most > FIT * room.share * room.whole && !beside;
+  return { parts, spreadMs, clear, why: clear ? '' : beside ? 'echo' : 'noisy' };
 }

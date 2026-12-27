@@ -10,6 +10,9 @@
 //   hub.load                                     { dropped, waitingMs } of our own way out. One device that is slow alone is
 //                                                its own trouble, so of the direct ones the best counts
 //   hub.close()                                  the satellites keep looking for a host, as after a reload
+//   hub.openRelay(), hub.onrival = () => {}      with waits: true it stays away from the relay until openRelay(). The relay has
+//                                                one seat for the host of a room, and whoever comes takes it: onrival says
+//                                                that somebody did. openRelay() takes it back
 //   peer.id, peer.state                          'open' | 'closed'
 //   peer.path                                    'direct' (same network) | 'internet' | 'relay' | 'unknown'
 //   peer.rtt                                     ms, latest, or null
@@ -29,6 +32,7 @@
 //   link.sendAudio(buf) → sent?                  this device plays: up to the host, which passes it on
 //   link.waiting, link.dropped                   ms of sound that wait here for the way up; packets thrown away because of that
 //   link.delay = ms                              the room's delay, as on the hub
+//   link.hurry()                                 there is a (new) host: ask it now, do not wait for the next turn
 //   link.close()
 //
 // The satellite is in charge: it makes the offer, it notices when nothing comes in any more, and it says which way
@@ -243,13 +247,16 @@ class Conn {
 class Line {
   #pipe = null; #closed = false; #hold = 0;
 
-  constructor(options, openPipe, { onmessage, onpeers }) {
+  constructor(options, openPipe, { onmessage, onpeers, onreplaced }) {
     Promise.resolve(openPipe(options)).then(pipe => {
       if (this.#closed) { pipe.close(); return; }
       this.#pipe = pipe;
       if (this.#hold) pipe.hold = this.#hold;
       pipe.onmessage = onmessage;
-      pipe.onstate = pipe.onpeers = () => { if (!this.#closed) onpeers?.(); };
+      pipe.onstate = pipe.onpeers = () => {
+        if (this.#closed) return;
+        if (pipe.state === 'closed' && pipe.why === 'replaced') onreplaced?.(); else onpeers?.();
+      };
     }).catch(e => console.warn('link: no relay', e.message));
   }
 
@@ -324,18 +331,20 @@ class Seat {
 export class HostHub {
   onjoin = null;
   onleave = null;
+  onrival = null;
   #signal; #iceServers; #answerPing;
-  #relay; #line = null;
+  #relay; #line = null; #waits;
   #delay = 1000;
   #seats = new Map();
   #out = new Map();         // boot → why: pages that were sent away and may not know it yet
   #timer = 0; #looked = now(); #pathsAt = 0;
 
-  constructor({ signal, room, id, relay = SOUND_RELAY, iceServers = ICE_SERVERS, openPipe = loadPipe, answerPing = answer }) {
+  constructor({ signal, room, id, relay = SOUND_RELAY, iceServers = ICE_SERVERS, openPipe = loadPipe, answerPing = answer, waits = false }) {
     this.#signal = signal;
     this.#iceServers = iceServers;
     this.#answerPing = answerPing;
     this.#relay = relay && room ? { options: { url: relay, room, role: 'host', id }, openPipe } : null;
+    this.#waits = waits;
     signal.onmessage = m => this.#onsignal(m);
     addEventListener('pagehide', this.#hide);
     addEventListener('pageshow', this.#show);
@@ -345,8 +354,17 @@ export class HostHub {
   #start() {
     clearInterval(this.#timer);
     this.#timer = setInterval(this.#look, LOOK_MS);
+    if (!this.#waits) this.openRelay();
+  }
+
+  openRelay() {
     if (!this.#relay) return;
-    this.#line = new Line(this.#relay.options, this.#relay.openPipe, { onmessage: m => this.#onpipe(m) });
+    this.#line?.close();
+    for (const seat of this.#seats.values()) { // they ask again
+      if (seat.way === seat.relay) seat.way = null;
+      seat.relay = null;
+    }
+    this.#line = new Line(this.#relay.options, this.#relay.openPipe, { onmessage: m => this.#onpipe(m), onreplaced: () => this.onrival?.() });
     this.#line.hold = farBacklog(this.#delay);
   }
 
@@ -743,12 +761,16 @@ export class SatLink {
   };
 
   // The phone was picked up again, or the network changed: do not wait for the next turn.
-  #wake = () => {
-    if (document.visibilityState !== 'visible' || now() - this.#ticked < 100) return;
+  #wake = () => { if (document.visibilityState === 'visible' && now() - this.#ticked >= 100) this.hurry(); };
+
+  hurry() {
+    if (this.state === 'closed') return;
+    // Whoever answered this one may not be there any more.
+    if (this.#next?.answeredAt && !this.#next.isOpen) { this.#next.close(); this.#next = null; }
     this.#fails = this.#retryAt = this.#callAt = 0;
     this.#callGap = CALL_MS[0];
     this.#tick();
-  };
+  }
 
   // ---- the slow heartbeat of it all
 

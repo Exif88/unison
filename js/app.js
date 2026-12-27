@@ -22,6 +22,12 @@ async function openHost() {
   session = mock
     ? (await import('./session/mock.js')).mockHostSession({ devices: +(params.get('devices') || 5), live: !params.has('idle') })
     : createHostSession();
+  // Somebody else carried on with this room while this page was away. It joins them like everybody else.
+  session.onmoved = async code => {
+    history.replaceState(null, '', location.pathname + location.search + '#' + code);
+    await openSat(code);
+    if (navigator.userActivation?.hasBeenActive) session.attach(); // otherwise the browser wants a tap first
+  };
   document.body.dataset.view = 'host';
   view = mountHost(root, session, { goHome });
   if (mock || params.has('lab')) window.unison = session;

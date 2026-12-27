@@ -51,7 +51,7 @@ WebRTC media tracks are not used for sound: the browser picks its own jitter buf
 ## Time
 
 `now()` in `js/time.js` = `performance.timeOrigin + performance.now()`: this device's **local ms**.
-**Host ms** = the host's `now()`. `pts` of a packet = host ms at which its first sample was captured, smoothed so it
+**Host ms** (room time) = the host's `now()`; when another device carries on, it counts on from there. `pts` of a packet = host ms at which its first sample was captured, smoothed so it
 advances exactly like the capture clock does (no jitter from message timing).
 
 Playing rule: the sample with `pts` leaves the speaker at host ms `pts + delay + trim`. Trim is per device (positive =
@@ -73,7 +73,10 @@ is the device whose sound everybody hears: any device in the room, one at a time
 - **Links:** a phone cannot hear its own apps or tabs, no browser allows that. So a link (YouTube, SoundCloud, Spotify, …)
   put on by a phone is played by a computer in the room, in its player window, and heard by all. What a browser can play
   by itself (own files, radio, open streams) a phone plays alone.
-- **When the hub goes,** the room goes on: another device takes its place under the same code.
+- **When the hub goes** (closed, or away for good), nothing happens by itself. After about 5 seconds the others offer
+  "Carry on from here"; whoever taps is the hub from then on, under the same code, with places, names, colours, trims,
+  layout and delay kept. The others find it by themselves within a second. Two taps: the first one wins, the other one
+  joins. The old hub comes back as a normal device. A reload of the hub (2 seconds) gives it its room back.
 
 ## Files and owners
 
@@ -89,7 +92,7 @@ is the device whose sound everybody hears: any device in the room, one at a time
 | 8 | Satellite view | `js/ui/sat-view.js`, `js/ui/platform.js`, `js/ui/qr.js`, `css/sat.css`, `manifest.webmanifest`, `sw.js`, `icons/` |
 | 9 | Room | `js/ui/room-map.js`, `js/audio/mix.js`, `css/room.css` |
 | 10 | Cinema | `js/ui/cinema.js`, `js/video/`, `css/cinema.css` |
-| – | Integrator (main session) | everything else: `PLAN.md`, `README.md`, `index.html`, `js/app.js`, `js/config.js`, `js/time.js`, `js/net/packet.js`, `js/session/`, `css/base.css`, `dev/lab.mjs`, `dev/serve.mjs`, end-to-end tests |
+| – | Integrator (main session) | everything else: `PLAN.md`, `README.md`, `index.html`, `js/app.js`, `js/config.js`, `js/time.js`, `js/net/packet.js`, `js/session/` (see Session below), `css/base.css`, `dev/lab.mjs`, `dev/serve.mjs`, end-to-end tests |
 
 Touch only your own files (plus your tests). Something wrong in a contract or in somebody else's file: say so in your
 report, do not edit it. Do not run git commands that write; the integrator commits.
@@ -100,11 +103,22 @@ report, do not edit it. Do not run git commands that write; the integrator commi
 `encodePacket(frame, {codec, prev}) → ArrayBuffer`, `decodePacket(buf) → {codec, channels, flags, seq, pts, frames,
 data: Uint8Array, prev: Uint8Array|null}`. `prev` is the payload of the packet before (cheap repair of one lost
 packet). Codec 0 = PCM16 interleaved, 1 = Opus. Flag bit 0 = the stream starts anew here (new source, gap).
+`withoutPrev(buf)` = the same packet without that copy, everything else untouched.
+
+The header's last field (u16 at 22) is the **turn**: one source on one device. The lower 15 bits count (the start is
+random), the highest says that this device can make no Opus, so everybody gets its PCM. `js/session/turns.js` writes and
+reads it; the player ignores it. Never build a packet anew from its decoded parts on the way: the turn would be lost.
+
+### Versions
+`VERSION` in `js/config.js` travels in `hello` and in the hub's first `set`. 1 = only the host plays; 2 = every device can.
+Raise it when an old and a new page would misunderstand each other. A satellite of version 2 at a hub of version 1 says
+`host-old` when it wants to play. Unknown fields in messages are ignored, so additions need no new version.
 
 ### 1 Signal: finding each other without a server
 ```js
 openSignal({ room, role: 'host'|'sat', id, relays? }) → signal
-signal.send(to, data)          // to = peer id, or 'host'. data = small JSON (SDP, candidates)
+signal.send(to, data)          // to = peer id, 'host', or '*' for everybody. data = small JSON (SDP, candidates)
+signal.role                    // may change: a satellite that carries on as the hub hears what is for the host
 signal.onmessage = ({ from, data }) => {}
 signal.onstate   = ({ up, total, relays: [{ url, state }] }) => {}
 signal.close()
@@ -118,31 +132,42 @@ speaks the same small MQTT subset and can also serve the site itself.
 ```js
 openPipe({ url, room, role: 'host'|'sat', id }) → pipe        // url: SOUND_RELAY in js/config.js
 pipe.send(channel, data, to)     // channel 'ctrl' | 'audio' | 'clock', data ArrayBuffer or (ctrl) object,
-                                 // to = [ids] or 'host'. One upload, however many receivers: the relay fans out
+                                 // to = [ids] or 'host'. One upload, however many receivers: the relay fans out.
+                                 // Both sides may send sound: a satellite that plays sends it to the host
 pipe.onmessage = ({ channel, from, data, at }) => {}          // at = now() taken first thing on arrival
 pipe.onstate = state => {}       // 'connecting' | 'open' | 'lost' (keeps trying) | 'closed'
-pipe.buffered                    // bytes waiting here
+pipe.why                         // 'full' | 'replaced': the relay has one seat for the host, the last one to come has it
+pipe.buffered, pipe.waiting, pipe.dropped   // bytes and ms of sound waiting here; packets thrown away because of that
 pipe.close()
 ```
 Everything is encrypted end to end with the room key; the relay sees ids, channel and size. It never queues sound for a
 slow receiver: old sound is dropped, `ctrl` is kept, `clock` goes first and is never delayed behind sound.
 
+A relay from before 27 December does not say `up` in its member list and hangs up on a satellite that sends sound. To such
+a relay Opus goes in between the small messages; PCM does not fit.
+
 ### 2 Link: one connection per satellite, a star with the host in the middle
 ```js
-new HostHub({ signal }) → hub
+new HostHub({ signal, room, id, answerPing, waits }) → hub    // waits: away from the relay until openRelay()
 hub.onjoin = peer => {}; hub.onleave = (peer, reason) => {}
 peer.id, peer.state, peer.path            // path: 'direct' (same network) | 'internet' | 'relay' | 'unknown'
 peer.send(obj); peer.oncontrol = obj => {}
 peer.sendAudio(buf)                       // drops instead of queueing when the channel backs up
+peer.onaudio = (buf, arrivalLocalMs) => {}   // the satellite plays. When the way changes, some packets come twice
 peer.rtt                                  // ms, latest
 peer.close()
 hub.sendAudio(buf, ids)                   // the way to send sound: direct peers one by one, relayed ones in one upload
+hub.delay = ms; hub.load → { dropped, waitingMs }   // how long sound may wait on a far way; how full our own way out is
+hub.openRelay(); hub.onrival = () => {}   // take the host's seat at the relay; somebody else took it
 hub.close()
 
-new SatLink({ signal }) → link
+new SatLink({ signal, room, id }) → link
 link.onstate = state => {}                // 'searching' | 'connecting' | 'open' | 'lost' (it keeps trying) | 'closed'
 link.oncontrol = obj => {}; link.send(obj)
 link.onaudio = (buf, arrivalLocalMs) => {}
+link.sendAudio(buf) → sent?               // this device plays: up to the hub, which passes it on
+link.waiting, link.dropped, link.delay = ms   // of the way up
+link.hurry()                              // there is a new hub: ask now
 link.sendClock(buf); link.onclock = (buf, arrivalLocalMs) => {}
 link.close()
 ```
@@ -161,6 +186,10 @@ clock.stats → { offset, rtt, jitter, skewPpm, errorMs }
 Clock.identity()                                      // the host's own: same interface, offset 0
 ```
 
+`js/session/roomclock.js` is what player and studio really hold: the same interface over whichever clock counts. `keep()`:
+this device gives the time from now on, counting on from what it knew; `follow()`: back. So room time never jumps when the
+hub changes.
+
 ### 4 Capture
 ```js
 await createSource(kind, { ctx, file, deviceId, onended }) → source
@@ -175,7 +204,7 @@ source.stop()
 new Encoder({ ctx }) → enc; await enc.init()
 enc.setInput(node | null)
 enc.want({ opus: boolean, pcm: boolean })    // which formats somebody needs right now
-enc.onpacket = ({ opus: ArrayBuffer|null, pcm: ArrayBuffer|null, seq, pts, silent }) => {}   // ready to send
+enc.onpacket = ({ opus: ArrayBuffer|null, pcm: ArrayBuffer|null, seq, pts, silent }) => {}   // pts in this device's own time
 enc.onlevel = ({ rms, peak }) => {}
 Encoder.canOpus() → Promise<boolean>
 ```
@@ -193,6 +222,12 @@ player.playAt(samples: Float32Array, hostMs) // tuning clicks: same output path,
 player.stop()
 Player.canOpus() → Promise<boolean>
 ```
+`player.reference` = the music as it is due on this device, also while it is muted and without tuning sounds.
+
+A packet that starts a stream anew does not cut off what plays: the old stream is heard until the first sample of the new one
+is due, then they cross over in 10 ms. The delay may be changed right after that packet and then counts for the new stream
+alone.
+
 `mixNode` comes from Room (below) and sits between the player worklet and `ctx.destination`.
 
 ### 6 Tuning: the microphone lines everybody up
@@ -225,6 +260,27 @@ The picture, delayed by exactly the same `delay` as the sound: from the captured
 plain object, replaced on change. `js/session/mock.js` has the same shape with moving data: develop views with
 `index.html?mock` (host) and `index.html?mock#K7MX2P` (satellite). The exact shape is documented at the top of
 `js/session/mock.js`; it is the contract for the views.
+
+| File | What for |
+|---|---|
+| `host.js` | the hub: devices, places, delay, whose turn it is, passing sound on, wishes, tuning. Also runs inside a satellite's page that carries on |
+| `sat.js` | every other device: attaches, plays along, puts something on, carries on |
+| `engine.js` | the sound of one device: player, studio, what the page shows of it |
+| `studio.js` | what this device puts on: source, encoder at 48000 (in a context of its own where the card runs at another rate), stamps |
+| `turns.js` | turns and numbers: many players, one stream |
+| `delay.js`, `rate.js` | how late everybody plays; how many bits the way up can carry |
+| `holder.js` | who holds the room together when two believe they do |
+| `roomclock.js`, `lineup.js`, `stage.js` | the room's time; lining up by ear; the way to the player window |
+
+**How a turn begins.** The first packet decides, not the word about it (`play`): the hub sees a new turn number, passes the
+packet on, tells the one before `over`, and everybody `playing`. Latest wins. The hub renumbers only when it has to (two
+started at the same moment), so numbers always rise. Which formats, which bit rate and which delay to begin with every
+device knows beforehand (`formats`, `rate`, `start`), so nobody waits and the first seconds from far away are whole.
+
+**Who holds the room.** Over the signal, to everybody: `{ t: 'who' }` and `{ t: 'hub', id, page, term, at }`. `term` counts how
+often the room changed hands. The higher one wins, then the earlier `at` (room time). A hub that is loaded again asks before
+it takes the relay's seat. What is needed to carry on (`room` in `set`: term, layout, delay, seats) everybody has, at most a
+second old.
 
 ## Look
 

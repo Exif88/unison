@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closeGaps, findAgain, listen, merge, tellApart } from '../../js/sync/arrivals.js';
-import { trimsFromCheck } from '../../js/sync/check.js';
+import { conductLineUp, trimsFromCheck } from '../../js/sync/check.js';
 import { SOUNDS, SPEAKERS, playRoom, random, speakersAt } from './check-room.mjs';
 
 const near = (a, b, d) => Math.abs(a - b) < d;
@@ -128,7 +128,7 @@ test('two answers: a certain one counts, two weak ones that agree count, a wall 
 
 test('found again without silencing anybody, whatever the microphone\'s lag is now', t => {
   const speakers = [SPEAKERS.laptop, SPEAKERS.phone].map((speaker, i) => ({ id: 'd' + i, ms: 60 + 9 * i, gain: 0.5, speaker, room, walls: 70 + i }));
-  const who = takeTurns({ seed: 14, sound: SOUNDS.beat, devices: speakers });
+  const who = merge(takeTurns({ seed: 14, sound: SOUNDS.beat, devices: speakers }), takeTurns({ seed: 16, sound: SOUNDS.beat, devices: speakers }));
   assert.ok(who.clear, who.why);
   for (const [lag, off] of [[-7, 0], [12, 0.4], [5, 2.5]]) {
     // Moved into line, and the second one missed it by `off`.
@@ -150,6 +150,57 @@ test('trims from the music: heard with the trim in it, lined up with the earlies
   // Not heard, or not for sure: keeps its trim, and the others line up where the group already is.
   close(trimsFromCheck([part('a', null, 0), part('b', 250), part('c', 253)], { a: 0, b: -5.5, c: -1 }), { a: 0, b: -5.5, c: -4 });
   close(trimsFromCheck([part('a', 250), part('b', 900, 0.3)], { a: 0, b: -5.5 }), { a: 0, b: -5.5 });
+});
+
+// The decisions of lineUpByEar. What is heard is made up here.
+test('lining up: who is moved, who is not, and when everybody is put back', async () => {
+  const part = (id, ms, why = '') => ({ id, ms: why === 'unheard' ? null : ms, heard: why !== 'unheard', confidence: why ? 0.3 : 1, why, maybe: why === 'echo' ? null : ms, level: 0.1, print: new Float32Array(4) });
+  const verdict = parts => ({ parts, others: [], why: parts.find(p => p.why)?.why || '', clear: parts.every(p => !p.why) });
+  const room = async (heard, { trims = {}, confirm = async () => ({ clear: true, spreadMs: 0.1 }), again = heard } = {}) => {
+    const set = [], asked = [];
+    let turn = 0, places = null;
+    const devices = heard.map(p => ({ id: p.id, trim: trims[p.id] || 0, setTrim: ms => set.push([p.id, ms]) }));
+    const r = await conductLineUp({
+      devices,
+      take: async list => { asked.push(list.map(d => d.id).join('')); return verdict((turn++ ? again : heard).filter(p => list.some(d => d.id === p.id))); },
+      confirm: async p => { places = p; return confirm(p); },
+    });
+    return { r, set, asked, places };
+  };
+
+  let { r, set, asked, places } = await room([part('a', 50), part('b', 71.3), part('c', 190)], { trims: { b: -16.3 } });
+  assert.deepEqual(set, [['b', -37.6], ['c', -140]]);
+  assert.deepEqual([r.changed, r.why, r.spreadMs, r.beforeMs, r.trims], [true, '', 0.1, 140, { a: 0, b: -37.6, c: -140 }]);
+  assert.ok(places.every(p => near(p.ms, 50, 1e-9)) && !('print' in r.parts[0]));
+
+  // In line already: a full success, and nobody is touched or asked twice.
+  ({ r, set, asked } = await room([part('a', 50), part('b', 50.3)]));
+  assert.deepEqual([r.changed, r.why, set, asked], [false, '', [], ['ab']]);
+  assert.ok(near(r.spreadMs, 0.3, 1e-9));
+
+  // The last look does not agree, or does not hear enough: back to where they were.
+  for (const answer of [{ clear: false, spreadMs: 0.1 }, { clear: true, spreadMs: 1.2 }]) {
+    ({ r, set } = await room([part('a', 50), part('b', 60)], { trims: { b: -5 }, confirm: async () => answer }));
+    assert.deepEqual([r.changed, r.why, r.trims.b, set], [false, 'worse', -5, [['b', -15], ['b', -5]]]);
+  }
+  // So too when it is cancelled just then.
+  const moved = [];
+  await assert.rejects(conductLineUp({
+    devices: [{ id: 'a', trim: 0, setTrim: ms => moved.push(ms) }, { id: 'b', trim: 3, setTrim: ms => moved.push(ms) }],
+    take: async () => verdict([part('a', 50), part('b', 60)]), confirm: async () => { throw new DOMException('stop', 'AbortError'); },
+  }), { name: 'AbortError' });
+  assert.deepEqual(moved, [-7, 3]);
+
+  // Not sure: a second turn for that one, together with one who is certain. Still not sure: it stays, the others are lined up.
+  ({ r, set, asked } = await room([part('a', 50), part('b', 60), part('c', 99, 'echo'), part('d', 0, 'unheard')]));
+  assert.deepEqual([asked, set, r.why], [['abcd', 'ac'], [['b', -10]], 'echo']);
+  // Only one is certain, or the music repeats itself: nothing.
+  ({ r, set } = await room([part('a', 50), part('b', 60, 'noisy')], { again: [part('a', 50), part('b', 75, 'noisy')] }));
+  assert.deepEqual([r.changed, set, r.why, r.spreadMs], [false, [], 'noisy', null]);
+  ({ r, set } = await room([part('a', 50, 'repeats'), part('b', 60, 'repeats')]));
+  assert.deepEqual([r.changed, set, r.why], [false, [], 'repeats']);
+  ({ r } = await room([part('a', 50)]));
+  assert.equal(r.why, 'alone');
 });
 
 test('gaps the browser made are closed; real silence and holes in both recordings stay', () => {

@@ -3,19 +3,23 @@
 // way, and plays along itself. The shape of `state` and the actions is documented in mock.js.
 //
 // Nothing about the sound hangs on a timer here: this page usually sits behind the tab with the music.
+//
+// It also runs inside a satellite's page, when that device carries on for one that is gone (sat.js, `given`): with the sound,
+// the signal, the places and the time that are there already.
 import { COLORS, OWN_RELAY, RATE, VERSION, newCode, isCode } from '../config.js';
 import { now } from '../time.js';
 import { createStore, remember, newId } from './store.js';
-import { DelayKeeper, roomNeed } from './delay.js';
+import { DelayKeeper, needWhen, roomNeed } from './delay.js';
 import { abilities, buildEngine } from './engine.js';
+import { createClaim, share } from './holder.js';
 import { FAR, NEAR, Rate } from './rate.js';
 import { createLineUp } from './lineup.js';
 import { packSamples } from './samples.js';
+import { RoomClock } from './roomclock.js';
 import { watchStage } from './stage.js';
 import { Stream, newerTurn, readTurn } from './turns.js';
 import { openSignal } from '../net/signal.js';
 import { HostHub } from '../net/link.js';
-import { Clock } from '../sync/clock.js';
 import { chirp } from '../sync/chirp.js';
 import { Player } from '../audio/player.js';
 import { audibleRoles, mixFor, roleForPosition } from '../audio/mix.js';
@@ -25,40 +29,56 @@ import { freeSpot } from '../ui/room-map.js';
 const AWAY_KEEP = 10 * 60_000;   // a phone that left keeps its place this long
 const TURN_KEEP = 8000;          // and its turn this long: it plays on by itself and usually comes back in a moment
 const TELL = 30;                 // ms, more than the way takes, until a new delay counts for everybody
+const KEEP_EVERY = 1000;
 const QUIET_AFTER = 1500;        // nothing came from whoever plays
 const WISH_WAIT = 30_000;        // for a page to load on an open stage
 const ASK_WAIT = 120_000;        // for somebody to walk over to the computer
 const WISH_SHOWN = 10_000;
 const LISTEN_MOST = 90_000;      // nobody stays silent longer than this for a microphone that says nothing more
+const SURE_AFTER = 900;          // nobody else says that the room is theirs
 const SILENCE = { rms: 0, peak: 0, low: 0 };
 
-export function createHostSession() {
-  const selfId = remember.get('id', 'tab') || newId();
-  remember.set('id', selfId, 'tab');
+export function createHostSession(given = null) {
+  const keep = given ? () => {} : remember.set; // a satellite's page remembers things in its own way
+  const selfId = given?.id || remember.get('id', 'tab') || newId();
+  keep('id', selfId, 'tab');
   // The room outlives a reload, so everybody attached comes back by themselves.
-  let room = remember.get('room', 'tab');
-  if (!room || !isCode(room)) room = newCode();
-  remember.set('room', room, 'tab');
+  let room = given?.room || remember.get('room', 'tab');
+  let isNew = !room || !isCode(room);
+  if (isNew) room = newCode();
+  let term = given?.term || (!isNew && remember.get('term', 'tab')) || 1;
+  keep('room', room, 'tab');
+  keep('term', term, 'tab');
 
   const query = OWN_RELAY ? '?relay=' + encodeURIComponent(OWN_RELAY) : '';
   const linkFor = code => `${location.origin}${location.pathname.replace(/index\.html$/, '')}${query}#${code}`;
-  const seats = remember.get('seats', 'tab') || {}; // id → what was decided here about that device
+  const seats = given?.seats || remember.get('seats', 'tab') || {}; // id → what was decided here about that device
   const place = { x: 0, y: -0.8, ...seats[selfId] };
   const self = {
     id: selfId, self: true, name: remember.get('name') || suggestName(), kind: deviceKind(), state: 'ok',
     color: COLORS[0].hex, colorId: COLORS[0].id, role: place.role || roleForPosition(place), x: place.x, y: place.y, gain: 1, muted: false,
     trim: remember.get('trim') || 0, tuned: remember.get('tunedIn') === room, level: 0, errorMs: 0, rtt: 0, jitter: 0, bufferMs: 0, outLatencyMs: 0, needMs: 0, lost: 0,
-    codec: 'pcm', path: 'direct', stage: 'none',
+    codec: 'pcm', path: 'direct', stage: 'none', ...given?.self,
   };
   const can = abilities(self.kind);
-  if (can.stage) self.stage = 'closed';
+  if (can.stage && self.stage !== 'open') self.stage = 'closed';
+  // Who was there before is expected back. Whoever came in the last moment has no place yet that we know of.
+  const all = [self];
+  for (const d of given?.others || []) {
+    const seat = seats[d.id] || {}, { x, y } = seat.x != null ? seat : freeSpot(all);
+    all.push({
+      ...self, ...d, self: false, state: 'away', x, y, role: seat.role || roleForPosition({ x, y }), name: seat.name || d.name,
+      gain: 1, muted: false, trim: 0, tuned: false, level: 0, needMs: 0, codec: 'opus', path: 'unknown',
+    });
+  }
   const store = createStore({
-    phase: 'idle', room, link: linkFor(room), hub: true, signal: { up: 0, total: 0 }, source: null, playing: null, wish: null, asked: null, stage: 'closed', level: 0,
-    delay: { mode: 'auto', ms: 350, needMs: 0 }, layout: 'party', devices: [self], tuning: null, lineup: null, error: null, can,
+    phase: 'idle', room, link: linkFor(room), hub: true, signal: { up: 0, total: 0 }, source: null, playing: null, wish: null, asked: null, stage: self.stage === 'open' ? 'open' : 'closed', level: 0,
+    delay: { mode: 'auto', ms: 350, needMs: 0, ...pick(given?.delay, ['mode', 'ms']) }, layout: given?.layout || 'party', devices: all, tuning: null, lineup: null, error: null, can,
   });
-  const keeper = new DelayKeeper();
+  const keeper = Object.assign(new DelayKeeper(), given?.delay);
+  const clock = given ? given.engine.clock : new RoomClock();
   const rate = new Rate();
-  const peers = new Map();   // id → { link, codec, told }
+  const peers = new Map();   // id → { link, codec, told, start }: start = the delay it begins with when it plays
   let engine = null, starting = null, signal = null, hub = null;
   let tuneAbort = null, awake = null, mixed = '', listed = '', bits = NEAR, changesAt = 0;
 
@@ -83,26 +103,28 @@ export function createHostSession() {
     starting ||= (async () => {
       const ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
       playThroughSilentSwitch(ctx);
-      const made = await buildEngine({ ctx, clock: Clock.identity(), high: () => stream.high });
-      const { player, studio } = made;
-      const me = device(selfId);
-      Object.assign(player, { trim: me.trim, gain: me.gain });
-      made.muted = me.muted;
-      player.onstats = s => {
-        patch(selfId, { errorMs: s.errorMs, bufferMs: s.bufferMs, outLatencyMs: s.outLatencyMs, needMs: s.needMs, lost: s.lost });
-        steer();
-      };
-      player.onlevel = made.tick;
-      studio.onpacket = putOwn;
-      studio.onchange = () => { store.set({ source: studio.describe() }); offered(selfId, studio.offer()); };
-      studio.onend = () => stopSource();
-      made.delay = keeper.ms;
-      engine = made;
-      applyMixes(true);
-      tellFormats();
+      adopt(await buildEngine({ ctx, clock, high: () => stream.high }));
     })().catch(e => { starting = null; throw e; });
     await starting;
     await unlockAudio(engine.ctx);
+  }
+
+  function adopt(made) {
+    const { player, studio } = made, me = device(selfId);
+    Object.assign(player, { trim: me.trim, gain: me.gain });
+    made.muted = me.muted;
+    player.onstats = s => {
+      patch(selfId, { errorMs: s.errorMs, bufferMs: s.bufferMs, outLatencyMs: s.outLatencyMs, needMs: s.needMs, lost: s.lost });
+      steer();
+    };
+    player.onlevel = l => { made.tick(); given?.onlevel(l); };
+    studio.onpacket = putOwn;
+    studio.onchange = () => { store.set({ source: studio.describe() }); offered(selfId, studio.offer()); };
+    studio.onend = () => stopSource();
+    if (player.delay !== keeper.ms) made.delay = keeper.ms;
+    engine = made;
+    applyMixes(true);
+    tellFormats();
   }
 
   // One delay for everybody. Runs on every statistics report, which the audio threads drive.
@@ -117,14 +139,44 @@ export function createHostSession() {
     if (hub.delay !== ms && t > changesAt) {
       hub.delay = ms;
       changesAt = t + Math.min(1000, Math.max(0, ...store.state.devices.map(d => (peers.has(d.id) ? d.rtt + d.jitter + TELL : 0))));
-      engine?.delayFrom(ms, changesAt);
-      broadcast({ t: 'set', delay: ms, from: changesAt });
+      const from = clock.toHost(changesAt);
+      engine?.delayFrom(ms, from);
+      broadcast({ t: 'set', delay: ms, from });
     }
     if (current) {
       const wanted = rate.look(hub.load, t);
       if (wanted !== bits) { bits = wanted; tellRate(); }
     }
+    tellStarts();
+    if (t - keptAt > KEEP_EVERY) tellKept(t);
     showPhase();
+  }
+
+  // Everybody knows beforehand which delay to begin with, or the first seconds from far away would be in pieces.
+  function tellStarts() {
+    for (const [id, p] of peers) {
+      const start = keeper.startWith(needWhen(id, store.state.devices));
+      if (Math.abs(start - (p.start ?? -100)) < 15) continue;
+      p.start = start;
+      p.link.send({ t: 'set', start });
+    }
+  }
+
+  // The new stream begins with its delay, the one before is played out with the old one.
+  let startDelay = 0;
+  function beginWith(id, turn) {
+    const ms = Math.max(keeper.ms, id === selfId ? keeper.startWith(needWhen(id, store.state.devices)) : peers.get(id).start ?? 0);
+    startDelay = 0;
+    if (ms === hub.delay) return;
+    keeper.begin(ms);
+    hub.delay = startDelay = ms;
+    store.set({ delay: { ...store.state.delay, ms } });
+    broadcast({ t: 'set', delay: ms, turn });
+  }
+  function play(buf) { // with its first packet in the player, the delay counts for the new stream alone
+    if (!engine) return;
+    engine.player.push(buf);
+    if (startDelay) { engine.delay = startDelay; startDelay = 0; }
   }
 
   // ---- whose turn it is ----------------------------------------------------------------------------------------
@@ -145,6 +197,7 @@ export function createHostSession() {
     current = { id, n, title: '', kind: '', controls: null, silent: false, ...(t.offer?.n === n ? t.offer : {}) };
     if (before) over(before);
     rate.begin(hub.load.dropped);
+    beginWith(id, n);
     tellPlaying();
     return true;
   }
@@ -213,7 +266,7 @@ export function createHostSession() {
     if (opus && stream.pass(opus, selfId + turn)) hub.sendAudio(opus, listeners('opus'));
     if (!stream.pass(pcm, selfId + turn)) return;
     hub.sendAudio(pcm, listeners(rawOnly ? '' : 'pcm'));
-    engine.player.push(pcm);
+    play(pcm);
   }
 
   function take(link, buf) {
@@ -223,7 +276,7 @@ export function createHostSession() {
     if (!isPlaying(from, n) || !stream.pass(buf, from + n)) return;
     current.at = now();
     hub.sendAudio(buf, listeners(isRaw ? rawOnly ? '' : 'pcm' : 'opus', from));
-    if (engine && isRaw === (rawOnly || !decodes)) engine.player.push(buf);
+    if (isRaw === (rawOnly || !decodes)) play(buf);
   }
 
   // Which forms of the sound the others need, for everybody who may play next.
@@ -247,10 +300,8 @@ export function createHostSession() {
     broadcast({ t: 'set', rate: bits });
   }
 
-  const stage = watchStage(can.stage, is => {
-    store.set({ stage: is });
-    patch(selfId, { stage: is === 'open' ? 'open' : 'closed' });
-  });
+  const stageIs = is => { store.set({ stage: is }); patch(selfId, { stage: is === 'open' ? 'open' : 'closed' }); };
+  const stage = given?.stage || watchStage(can.stage, stageIs);
 
   // Returns whether it plays now.
   async function chooseSource(kind, options = {}) {
@@ -325,11 +376,34 @@ export function createHostSession() {
 
   // ---- devices -------------------------------------------------------------------------------------------------
 
+  // Somebody may have carried on with this room while we were away. The relay has one seat only for the one that holds it, so
+  // it is not taken before we know.
+  let holder = null, sureTimer = 0;
   function openRoom() {
-    signal = openSignal({ room, role: 'host', id: selfId });
-    signal.onstate = s => store.set({ signal: { up: s.up, total: s.total } });
-    hub = new HostHub({ signal, room, id: selfId });
+    signal = given?.signal || openSignal({ room, role: 'host', id: selfId });
+    let up = 0;
+    signal.onstate = s => {
+      store.set({ signal: { up: s.up, total: s.total } });
+      if (s.up > up) holder.say(); // also after a sleep
+      up = s.up;
+    };
+    holder = createClaim({
+      signal, claim: { id: selfId, page: newId(), term, at: given?.at ?? clock.toHost(now()) },
+      onlost() {
+        clearTimeout(sureTimer);
+        if (!given) { remember.set('room', null, 'tab'); remember.set('seats', null, 'tab'); } // the next one is a new one
+        session.onmoved?.(room);
+      },
+    });
+    const isSure = isNew || !!given;
+    hub = new HostHub({ signal: share(signal, holder.hear), room, id: selfId, waits: !isSure, answerPing: (buf, at) => clock.answer(buf, at) });
     hub.delay = keeper.ms;
+    hub.onrival = () => { holder.say(); sureTimer = setTimeout(() => hub.openRelay(), 2 * SURE_AFTER); };
+    if (!isSure) {
+      signal.send('*', { t: 'who' });
+      sureTimer = setTimeout(() => hub.openRelay(), SURE_AFTER);
+    }
+    if (given) for (const ms of [0, 600, 2000]) setTimeout(holder.say, ms); // the others are waiting for it
     hub.onjoin = link => {
       link.oncontrol = msg => receive(link, msg);
       link.onaudio = buf => take(link, buf);
@@ -348,16 +422,31 @@ export function createHostSession() {
         if (why === 'left') stopped(id, n);
         else setTimeout(() => { if (!peers.has(id) && current?.id === id && current.n === n) { current = null; tellPlaying(); } }, TURN_KEEP);
       }
-      setTimeout(() => {
-        if (!peers.has(id) && seatOf(id).leftAt === left) removeDevice(id);
-      }, AWAY_KEEP);
+      forgetLater(id, left);
       applyMixes();
       count();
     };
   }
 
   const seatOf = id => seats[id] ||= {};
-  function saveSeat(id, p) { Object.assign(seatOf(id), p); remember.set('seats', seats, 'tab'); }
+  function saveSeat(id, p) { Object.assign(seatOf(id), p); keep('seats', seats, 'tab'); }
+  function forgetLater(id, left) {
+    setTimeout(() => { if (!peers.has(id) && seatOf(id).leftAt === left) removeDevice(id); }, AWAY_KEEP);
+  }
+
+  // What somebody needs who has to carry on without us. Everybody has it.
+  let keptAt = 0, kept = '';
+  const roomToKeep = () => ({
+    term, layout: store.state.layout, delay: { mode: keeper.mode, manual: keeper.manual },
+    seats: Object.fromEntries(store.state.devices.map(d => [d.id, { ...pick(d, ['x', 'y', 'role', 'colorId']), ...pick(seats[d.id], ['name']) }])),
+  });
+  function tellKept(t) {
+    keptAt = t;
+    const room = roomToKeep(), key = JSON.stringify(room);
+    if (key === kept) return;
+    kept = key;
+    broadcast({ t: 'set', room });
+  }
 
   function freeColor() {
     const used = new Set(store.state.devices.map(d => d.colorId));
@@ -389,7 +478,7 @@ export function createHostSession() {
       t: 'set', v: VERSION, name: d.name, color: d.color, colorId: d.colorId, hostName: device(selfId).name, codec: d.codec,
       delay: keeper.ms, layout: store.state.layout, role: d.role, gain: d.gain, muted: d.muted, trim: d.trim,
       live: store.state.phase === 'live', formats, rate: bits, hush: !!tuneAbort,
-      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(),
+      playing: wirePlaying(), wish: store.state.wish, devices: smallDevices(), room: roomToKeep(),
     });
     if (m.play) {
       const t = turns.get(id);
@@ -485,8 +574,8 @@ export function createHostSession() {
     if ('x' in next || 'y' in next || 'role' in next) saveSeat(id, { x, y, role });
     if ('name' in next) saveSeat(id, { name });
     if (d.self) {
-      if ('name' in next) { remember.set('name', name); broadcast({ t: 'set', hostName: name }); }
-      if ('trim' in next) { remember.set('trim', next.trim); remember.set('tunedIn', next.tuned ? room : null); }
+      if ('name' in next) { keep('name', name); broadcast({ t: 'set', hostName: name }); }
+      if ('trim' in next) { keep('trim', next.trim); keep('tunedIn', next.tuned ? room : null); }
       if (engine) {
         if ('gain' in next) engine.player.gain = next.gain;
         if ('muted' in next) engine.muted = next.muted;
@@ -594,12 +683,20 @@ export function createHostSession() {
     applyMixes();
   }
 
-  openRoom();
-  Player.canOpus().catch(() => false).then(can => { decodes = can; tellFormats(); });
+  const leavePage = e => { if (!e.persisted) { hub?.close(); if (!given) signal?.close(); } };
+  addEventListener('pagehide', leavePage);
+  // Everything but the sound and the signal.
+  function close() {
+    removeEventListener('pagehide', leavePage);
+    tuneAbort?.abort();
+    lineUp.cancel();
+    clearTimeout(wishTimer);
+    clearTimeout(sureTimer);
+    hub?.close();
+  }
 
-  addEventListener('pagehide', e => { if (!e.persisted) { hub?.close(); signal?.close(); } });
-
-  return {
+  const session = {
+    onmoved: null, // (room) => {}: somebody else holds this room together now
     get state() { return store.state; },
     subscribe: store.subscribe,
     levels: () => engine?.level || SILENCE,
@@ -644,20 +741,39 @@ export function createHostSession() {
       if (current && current.id !== selfId) { current = null; tellPlaying(); }
       setWish(null);
       room = newCode();
-      remember.set('room', room, 'tab');
+      isNew = true;
+      term = 1;
+      keep('room', room, 'tab');
+      keep('term', term, 'tab');
       store.set({ room, link: linkFor(room), devices: store.state.devices.filter(d => d.self).map(d => ({ ...d, tuned: false })) });
       openRoom();
       tellFormats();
     },
+    // Only for a satellite's page: it stops holding the room together, its sound goes on.
+    leave: close,
+    stageIs,
     destroy() {
-      tuneAbort?.abort();
-      lineUp.cancel();
       stopSource();
-      clearTimeout(wishTimer);
+      close();
       stage.close();
-      hub?.close(); signal?.close();
+      signal?.close();
       awake?.release?.();
       engine?.close();
     },
   };
+
+  openRoom();
+  if (given) {
+    stream.high = given.high;
+    adopt(given.engine);
+    starting = Promise.resolve();
+    awake = { release() {} };
+    for (const d of all.slice(1)) forgetLater(d.id, seatOf(d.id).leftAt = now());
+    const { studio } = engine;
+    if (studio.isOpen) { store.set({ source: studio.describe() }); offered(selfId, studio.offer()); }
+  }
+  Player.canOpus().catch(() => false).then(can => { decodes = can; tellFormats(); });
+  return session;
 }
+
+const pick = (from, keys) => Object.fromEntries(keys.filter(k => from?.[k] !== undefined).map(k => [k, from[k]]));

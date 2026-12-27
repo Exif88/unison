@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pressing "line up" again and again: how often is somebody moved wrongly?</title>
+<script type="module">
+// The room of lineup.html, other walls for every press, half of the time in line already (?line: always; ?same: always the walls of lineup.html). Counts presses after which the
+// devices are further apart than before. Run it through dev/lab/lineup-many.mjs, which keeps the recordings of those.
+import { now } from '../../js/time.js';
+import { createSource } from '../../js/audio/source.js';
+import { Encoder } from '../../js/audio/encoder.js';
+import { Player } from '../../js/audio/player.js';
+import { Clock } from '../../js/sync/clock.js';
+import { SIM, makeRoom, random } from '../test/tuning-room.mjs';
+
+// What the worker is given, kept for later.
+let jobs = [];
+const Real = Worker;
+window.Worker = class extends Real {
+  postMessage(job, transfer) { if (job.mic) jobs.push({ ...job, mic: job.mic.slice(), ref: job.ref.slice() }); super.postMessage(job, transfer); }
+};
+const { lineUpByEar } = await import('../../js/sync/check.js');
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const query = new URLSearchParams(location.search), presses = +(query.get('presses') || 10), seed = +(query.get('seed') || 1);
+const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+await ctx.resume();
+const rnd = random(seed * 977);
+const buffer = data => { const b = ctx.createBuffer(1, data.length, SIM); b.copyToChannel(Float32Array.from(data), 0); return b; };
+const air = ctx.createMediaStreamDestination();
+const hiss = new AudioBufferSourceNode(ctx, { buffer: buffer(Float32Array.from({ length: 2 * SIM }, () => rnd.gauss() * 0.001)), loop: true });
+hiss.connect(air); hiss.start();
+
+async function device(id, late, { gain, low, word = () => 0 }) {
+  const mix = new GainNode(ctx), end = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: low });
+  const player = new Player({ ctx, clock: Clock.identity(), mixNode: { input: mix, output: mix } });
+  await player.init();
+  player.delay = 300;
+  mix.connect(new DelayNode(ctx, { maxDelayTime: 1, delayTime: late / 1000 })).connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 450 })).connect(end);
+  const out = new GainNode(ctx, { gain });
+  out.connect(air);
+  let walls = null;
+  return {
+    id, name: id, player, late, get trim() { return player.trim; },
+    walls(echo = makeRoom(rnd, { rt60: 0.35, early: 3, tail: 0.15 })) {
+      if (walls) { end.disconnect(walls); walls.disconnect(); }
+      walls = new ConvolverNode(ctx, { disableNormalization: true, buffer: buffer(echo) });
+      end.connect(walls).connect(out);
+    },
+    async mute(m) { await wait(word()); player.muted = m; },
+    async setTrim(ms) { await wait(word()); player.trim = ms; },
+  };
+}
+const slow = () => rnd.range(50, 500);
+const devices = [await device('mac', 0, { gain: 0.5, low: 14000 }), await device('phone', 21.3, { gain: 0.3, low: 9000, word: slow }), await device('box', 140, { gain: 0.4, low: 12000, word: slow })];
+const source = await createSource('test', { ctx });
+const encoder = new Encoder({ ctx });
+await encoder.init();
+encoder.want({ opus: false, pcm: true });
+encoder.onpacket = ({ pcm }) => { for (const d of devices) d.player.push(pcm.slice(0), now()); };
+encoder.setInput(source.node);
+
+const at = () => devices.map(d => d.late + d.player.trim), apart = () => Math.max(...at()) - Math.min(...at());
+const text = x => { const u = new Uint8Array(x.buffer); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+let same = null;
+if (query.has('same')) {
+  const nine = random(9);
+  for (let i = 0; i < 2 * SIM; i++) nine.gauss();
+  same = devices.map(() => makeRoom(nine, { rt60: 0.35, early: 3, tail: 0.15 }));
+}
+const rows = [];
+for (let i = 0; i < presses; i++) {
+  devices.forEach((d, k) => d.walls(same?.[k]));
+  const off = i % 2 && !query.has('line') ? devices.map((_, k) => k ? [0, 1.5, 2.5, 5, 9, 30][Math.floor(rnd() * 6)] : 0) : [0, 0, 0];
+  devices.forEach((d, k) => { d.player.trim = off[k] - d.late; });
+  await wait(1200);
+  jobs = [];
+  const was = apart(), t = now();
+  const r = await lineUpByEar({ ctx, reference: devices[0].player.reference, micStream: air.stream, now, devices });
+  await wait(600);
+  const is = apart(), wrong = is > was + 0.3;
+  const row = { was, is, wrong, changed: r.changed, why: r.why, told: r.spreadMs, before: r.beforeMs, seconds: +((now() - t) / 1000).toFixed(1), off, parts: r.parts.map(p => [p.ms && +p.ms.toFixed(2), +p.confidence.toFixed(2), p.why]) };
+  rows.push(row);
+  console.log(wrong ? 'WRONG' : 'ok', JSON.stringify(row));
+  if (wrong || query.has('keep')) await window.keep?.({ row, jobs: jobs.map(({ mic, ref, turns, devices, rate }) => ({ rate, turns, devices: devices?.map(({ id, ms }) => ({ id, ms })), mic: text(mic), ref: text(ref) })) });
+}
+window.done = { ok: rows.every(r => !r.wrong), wrong: rows.filter(r => r.wrong).length, presses: rows.length, unsure: rows.filter(r => r.why).length };
+</script>

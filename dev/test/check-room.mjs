@@ -53,7 +53,7 @@ export const SOUNDS = {
 };
 
 // speakers: [{ ms, gain, speaker, room, walls, on(tMs) → 0..1 }], ms = when its direct sound arrives, counted from the
-// capture; walls = a number, for the same room again.
+// capture; walls = a number, for the same room again; echo = a room that is ready.
 // noiseRms is at the microphone, where the sum of the speakers is brought to musicRms. Resolves to what check.js records.
 export function playRoom({ rnd, sound, speakers, noise = 'pink', noiseRms = 0.002, musicRms = 0.05, seconds = 4, ppm = 0, rate = SIM }) {
   const before = 3 * SIM; // the music has been playing for a while
@@ -61,7 +61,7 @@ export function playRoom({ rnd, sound, speakers, noise = 'pink', noiseRms = 0.00
   const played = typeof sound === 'function' ? sound(rnd, before + n) : sound;
   const air = new Float64Array(n);
   for (const s of speakers) {
-    const wet = convolve(s.speaker(played), makeRoom(s.walls ? random(s.walls) : rnd, s.room));
+    const wet = convolve(s.speaker(played), s.echo || makeRoom(s.walls ? random(s.walls) : rnd, s.room));
     const shift = before + LEAD - s.ms * SIM / 1000, whole = Math.floor(shift);
     const part = wet.subarray(whole - 32, whole + n + 64);
     const one = new Float64Array(n);

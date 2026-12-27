@@ -1,7 +1,8 @@
 // Finding each other without a server of our own: short encrypted messages through several public meeting points at once.
 //
 //   openSignal({ room, role: 'host'|'sat', id, relays? }) → signal
-//   signal.send(to, data)                    to = a device's id, or 'host'
+//   signal.send(to, data)                    to = a device's id, 'host', or '*' for everybody in the room
+//   signal.role                              may change: a satellite that carries on as the host hears what is for the host
 //   signal.onmessage = ({ from, data }) => {}
 //   signal.onstate = ({ up, total, relays: [{ url, state }] }) => {}     state: 'connecting' | 'up' | 'waiting'
 //   signal.close()                           what was sent just before still goes out
@@ -22,8 +23,9 @@ const MAX_BYTES = 32 * 1024; // the limit of our own relay; an offer has 1 to 6 
 
 const randomId = () => crypto.randomUUID().replaceAll('-', '');
 
-// Decides which messages are for us and new. Exported for the tests.
-export function createFilter({ id, role, session }) {
+// Decides which messages are for us and new. Reads me.role each time: it may change. Exported for the tests.
+export function createFilter(me) {
+  const { id, session } = me;
   const seen = new Set();
   const best = new Map(); // sender's session → the smallest [wall, page] time differences so far
   const remember = (map, limit) => { if (map.size > limit) map.delete(map.keys().next().value); };
@@ -32,7 +34,7 @@ export function createFilter({ id, role, session }) {
     if (!m || typeof m.id !== 'string' || !Array.isArray(m.time)) return false;
     // By session, not by device id: a host and a satellite in two tabs of one browser may share the id.
     if (m.session === session) return false;
-    if (m.to !== id && !(m.to === 'host' && role === 'host')) return false;
+    if (m.to !== id && m.to !== '*' && !(m.to === 'host' && me.role === 'host')) return false;
     if (seen.has(m.id)) return false;
     seen.add(m.id);
     remember(seen, 1000);
@@ -106,11 +108,14 @@ class Relay {
 export function openSignal({ room: code, role, id, relays: urls = RELAYS }) {
   if (!globalThis.crypto?.subtle) throw new Error('This page needs https.');
   const session = randomId();
-  const accept = createFilter({ id, role, session });
+  const me = { id, role, session };
+  const accept = createFilter(me);
   const outbox = new Set();
   let room = null, closing = false, told = '', work = Promise.resolve();
 
   const signal = {
+    get role() { return me.role; },
+    set role(is) { me.role = is; },
     onmessage: null,
     onstate: null,
     send(to, data) {

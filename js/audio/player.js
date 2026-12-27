@@ -13,6 +13,8 @@ const SLOT_MS = FRAME / RATE * 1000;
 const FRESH_START = 145;     // slots: half a ring further on, so a new stream never writes over the end of the old one
 const PAUSE = 200;           // packets: a longer gap is an interruption, not loss
 const HOLD_MS = 25;          // the time left at which a missing Opus packet is given up at the latest: decoding takes time
+const FAR_MS = 5000;         // a time so far from where the number puts it belongs to another stream
+const AFTER_MS = 1000;       // no packet of an old stream is this much newer than the newest one of the present stream
 const ASLEEP_MS = 1500;      // no word from the audio thread for so long: it does not run
 const SAFETY_MS = 4;
 
@@ -27,6 +29,7 @@ export class Player {
   #seen = new Float64Array(2048).fill(-1);
   #high = -1;                // newest seq
   #start = -1;               // seq of the last packet that started a stream
+  #from = 0;                 // and its pts
   #lost = 0;
   #line = null;
   #heardAt = 0;              // when the worklet last spoke
@@ -107,9 +110,14 @@ export class Player {
     if (this.#ctx.state !== 'running' || now() - this.#heardAt > ASLEEP_MS) { this.#asleep = true; return; }
 
     const { seq, pts } = p;
-    const behind = this.#high - seq;
-    const starts = p.flags & FLAG_START && behind < 0;
-    if (this.#asleep || !this.#stream || starts || Math.abs(pts - this.#ptsOf(seq)) > 5000) this.#restart(p);
+    const behind = this.#high - seq, says = p.flags & FLAG_START;
+    const isAlive = !this.#asleep && this.#stream;
+    // From before this stream began, whatever its number says: it only comes late.
+    if (isAlive && !says && pts < this.#from && this.#from - pts < FAR_MS) return;
+    // The numbers rise over all sources, but a host that was reloaded counts from 0 again. Then the time tells. Not alone:
+    // one who had to make room plays on for a moment, so what comes late from there may be a little newer as well.
+    const starts = isAlive && (behind < 0 ? says : pts - this.#stream.pts > (says ? 0 : AFTER_MS));
+    if (!isAlive || starts || Math.abs(pts - this.#ptsOf(seq)) > FAR_MS) this.#restart(p);
     else if (behind < 0) {
       const gap = -behind - 1;
       if (gap && gap < PAUSE) this.#lost += gap;
@@ -129,6 +137,7 @@ export class Player {
     const slot = (this.#stream?.slot ?? 0) + FRESH_START;
     this.#stream = { slot, pts, ms: SLOT_MS };
     this.#high = this.#start = this.#next = seq;
+    this.#from = pts;
     this.#seen.fill(-1);
     this.#asleep = false;
     this.#waiting.clear();

@@ -40,6 +40,8 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.run = new Uint8Array(SLOTS);
     this.newest = -1;
     this.floor = -Infinity;      // slots before this one belong to a stream that is over
+    this.oldFloor = -Infinity;
+    this.past = null;            // { line, floor }: that stream, while it is still heard, see playOut()
 
     this.loopL = new Float32Array(960); // what a hole is filled with
     this.loopR = new Float32Array(960);
@@ -70,7 +72,7 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.fadeAt = -1;            // frames into the running crossfade, -1 = none
     this.oldHead = 0;            // where the crossfade comes from
     this.oldRate = 1;
-    this.oldKind = SILENT;       // SILENT: from nothing. READY: from sound. RAW: from sound that is over, as it lies there
+    this.oldKind = SILENT;       // SILENT: from nothing. READY: from sound. RAW: from a stream that is over
 
     this.gain = this.vol = 1;
     this.mute = this.muteTo = 1;
@@ -110,17 +112,38 @@ class UnisonPlayer extends AudioWorkletProcessor {
     else if (m.t === 'vol') { this.gain = m.gain; this.muteTo = m.muted ? 0 : 1; }
     else if (m.t === 'shot') this.shots.push({ samples: m.samples, at: m.at, pos: 0, on: false });
     else if (m.t === 'floor') {
+      // Its first sound is due later, by most of the delay. Until then the one before plays on.
+      if (!this.past) this.past = { line: this.line, floor: this.floor };
       this.floor = m.slot;
       this.newest = -1;
       this.line = m.line;
-      if (this.playing) {
-        this.oldKind = RAW;
-        this.oldHead = this.head;
-        this.oldRate = this.rate;
-        this.fadeAt = 0;
-        this.playing = false;
-      }
+      // In a pause the head runs on and leaves silent slots with higher numbers than the new stream has. They are in its way.
+      for (let i = 0; i < SLOTS; i++) if (this.slotOf[i] >= m.slot) this.slotOf[i] = -1;
+      if (!m.line) this.turnOver();
     } else if (m.t === 'stop') this.alive = false;
+  }
+
+  // From now on the new stream alone.
+  turnOver() {
+    this.oldFloor = this.past.floor;
+    this.past = null;
+    if (!this.playing) return;
+    this.oldKind = RAW;
+    this.oldHead = this.head;
+    this.oldRate = this.rate;
+    this.fadeAt = 0;
+    this.playing = false;
+  }
+
+  // What is left of the stream before, by its own line. The two lie in the ring side by side.
+  playOut(n, L, R) {
+    const { line, floor } = this;
+    this.line = this.past.line;
+    this.floor = this.past.floor;
+    const want = this.target(this.frame);
+    if (want === want) this.music(want, n, L, R);
+    this.line = line;
+    this.floor = floor;
   }
 
   // Where the stream should be at a context frame.
@@ -297,7 +320,9 @@ class UnisonPlayer extends AudioWorkletProcessor {
     this.pace();
 
     const want = this.target(this.frame);
-    if (want === want) this.music(want, n, L, R);
+    if (this.past && !(this.playing && want + n * this.line?.rate + this.taps / 2 < this.floor * FRAME)) this.turnOver();
+    if (this.past) this.playOut(n, L, R);
+    else if (want === want) this.music(want, n, L, R);
     if (this.fadeAt >= 0) this.crossfade(n, L, R);
     // The second output: the music alone, as it is due here, whatever this device's volume, mute and tuning sounds are.
     if (outputs[1]?.[1]) { outputs[1][0].set(L); outputs[1][1].set(R); }
@@ -369,7 +394,10 @@ class UnisonPlayer extends AudioWorkletProcessor {
   crossfade(n, L, R) {
     const { oldL, oldR, fadeLen } = this;
     if (this.oldKind !== SILENT) {
-      this.read(this.oldHead, this.oldRate, n, oldL, oldR, this.oldKind === READY);
+      const { floor } = this;
+      if (this.oldKind === RAW) this.floor = this.oldFloor; // its end may be near, and is bridged like any hole
+      this.read(this.oldHead, this.oldRate, n, oldL, oldR, true);
+      this.floor = floor;
       this.oldHead += n * this.oldRate;
     }
     for (let j = 0; j < n; j++) {

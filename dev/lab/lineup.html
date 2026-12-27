@@ -78,6 +78,31 @@ const again = await lineUpByEar({ ...common, devices });
 console.log('again', JSON.stringify({ ...again, parts: undefined }));
 check(!again.changed && again.why === '' && again.spreadMs < 0.6, 'again: ' + JSON.stringify(again));
 
+// Four of them, and one was muted by its owner. The others are lined up, or it says that it is not sure and leaves them alone:
+// both happen (see "solved" in the result). Never may somebody end up in a wrong place.
+const allowed = (trims, id, right) => trims[id] === 0 || Math.abs(trims[id] - right) < 0.6;
+devices.push(await device('late', 35, { gain: 0.45, low: 10000 }));
+devices[1].player.trim = 0;      // the phone is 21.3 ms behind now
+devices[2].player.muted = true;  // the owner's own doing...
+devices[2].mute = async () => {}; // ...so the session has nothing to pass on
+await wait(2500);
+const four = await lineUpByEar({ ...common, devices });
+console.log('four', JSON.stringify({ ...four, parts: four.parts.map(p => [p.id, p.ms && +p.ms.toFixed(2), +p.confidence.toFixed(2), p.why]) }));
+await wait(600);
+const { trims: t4 } = four;
+check(four.why !== '' && four.parts[2].confidence < 1, 'four: the muted one counts as heard: ' + JSON.stringify(four.parts[2]));
+check(t4.mac === 0 && t4.box === -140 && allowed(t4, 'phone', -21.3) && allowed(t4, 'late', -35), 'four: ' + JSON.stringify(t4));
+
+// And now one leaves in the middle. Nobody may be moved to a wrong place for that.
+devices[1].player.trim = 0;
+await wait(1500);
+setTimeout(() => devices[3].player.stop(), 5200);
+const left = await lineUpByEar({ ...common, devices });
+console.log('one left', JSON.stringify({ ...left, parts: left.parts.map(p => [p.id, p.ms && +p.ms.toFixed(2), +p.confidence.toFixed(2), p.why]) }));
+await wait(600);
+check(left.trims.mac === 0 && left.trims.box === -140 && (left.trims.phone === 0 || Math.abs(left.trims.phone + 21.3) < 0.6), 'one left: ' + JSON.stringify({ why: left.why, trims: left.trims }));
+devices.pop();
+
 // Cancelled in the middle: as it was.
 const trims = devices.map(d => d.player.trim), abort = new AbortController();
 const run = lineUpByEar({ ...common, devices, signal: abort.signal }).then(() => 'resolved', e => e.name);
@@ -85,7 +110,7 @@ await wait(2800);
 abort.abort();
 check(await run === 'AbortError', 'cancel: ' + await run);
 await wait(700);
-check(devices.every((d, i) => !d.player.muted && d.player.trim === trims[i]), 'cancel left something behind');
+check(devices.every((d, i) => d.player.trim === trims[i]) && !devices[0].player.muted && !devices[1].player.muted, 'cancel left something behind');
 
-window.done = { ok: !fails.length, fails, seconds, was, is: apart(), told: r.spreadMs, steps: Object.fromEntries(steps) };
+window.done = { ok: !fails.length, fails, seconds, was, is: apart(), told: r.spreadMs, four: { solved: t4.phone !== 0 && t4.late !== 0, why: four.why }, left: [left.changed, left.why], steps: Object.fromEntries(steps) };
 </script>
