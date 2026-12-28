@@ -408,7 +408,7 @@ export function mountSat(root, session, { goHome }) {
       : [0, -Math.min(over.offsetHeight / 2, size.h * .28)];
     lift.style.transform = `translate(${by[0]}px, ${by[1]}px)`;
   }
-  const ticking = setInterval(() => { if (sheetOpen() && !document.hidden) keys.tick(); }, 500);
+  const ticking = setInterval(() => { if (document.hidden) return; now.tick(); if (sheetOpen()) keys.tick(); }, 500);
   // Every touch gives the controls new time. Reading the details takes longer.
   function keepSheet() {
     clearTimeout(hideTimer);

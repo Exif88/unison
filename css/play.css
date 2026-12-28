@@ -78,7 +78,7 @@
 /* The search is one way among others there, and silence needs one line only: but the slab keeps its height. */
 .home .now-words { display: grid; align-content: center; min-height: 68px; }
 /* Spotify's names are long: two lines, never cut, and the slab keeps its height. */
-.home .now-title.long, .one .now-title.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 19px; line-height: 1.12; text-wrap: balance; }
+.home .now-title.long, .one .now-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 19px; line-height: 1.12; text-wrap: balance; }
 .home[data-who=none] .now-from { display: none; }
 .home .now-find { min-height: 54px; background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; font-size: 18px; }
 
@@ -123,7 +123,7 @@
   .one .now-words, .one .keys { grid-row: 1; }
   .one .now-do { grid-area: 2 / 1; min-width: 0; }
   .one .now-quiet { grid-area: 2 / 2; min-width: 0; margin-right: -10px; }
-  .one .now-title.long { font-size: 24px; }
+  .one .now-title, .one .now-title.long { font-size: 24px; }
   .one .now-find { min-height: 64px; padding: 0 24px; border-radius: 20px; font-size: 20px; }
   .one[data-who=none] .now-find { background: var(--text); color: #0E0F11; }
   .one[data-who=none] .now-find:hover { background: #fff; }
@@ -137,7 +137,7 @@
   .one .now-quiet { grid-area: 1 / 4; }
   .one .now-find { min-height: 72px; border-radius: 22px; font-size: clamp(20px, 1.6vw, 26px); }
   .now.one .keys-bar { width: clamp(90px, 11vw, 260px); gap: 8px; }
-  .one .now-title.long { font-size: clamp(20px, 1.7vw, 32px); }
+  .one .now-title, .one .now-title.long { font-size: clamp(21px, 1.75vw, 36px); }
 }
 /* A phone on its side: two rows, so the name above them can still be read. */
 @media (min-width: 641px) and (max-height: 520px) {

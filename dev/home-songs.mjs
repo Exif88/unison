@@ -12,7 +12,7 @@ const l = await lab({ quiet: true });
 const p = l.page, sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = null;
 const say = (is, what, more = '') => { if (!is) failed ||= what; console.log(is ? 'ok  ' : 'NOT ', what, more); };
-const s = () => p.evaluate(() => { const u = unison.state; return { title: u.playing?.title, kind: u.playing?.kind, paused: u.playing?.controls?.paused, at: Math.round((u.playing?.controls?.position || 0) / 1000), phase: u.phase, peak: +unison.levels().peak.toFixed(3), wish: u.wish?.state, from: document.querySelector('.now-from').innerText.trim(), sheet: document.querySelector('.ps-sheet').open && document.querySelector('.ps').dataset.face }; });
+const s = () => p.evaluate(() => { const u = unison.state; return { title: u.playing?.title, kind: u.playing?.kind, paused: u.playing?.controls?.paused, at: Math.round((u.playing?.controls?.position || 0) / 1000), phase: u.phase, peak: +unison.levels().peak.toFixed(3), wish: u.wish?.state, link: u.wish?.link || '', from: document.querySelector('.now-from').innerText.trim(), sheet: document.querySelector('.ps-sheet').open && document.querySelector('.ps').dataset.face }; });
 const until = async (what, ms = 25_000) => { const t = Date.now(); let n; while (Date.now() - t < ms) { n = await s(); if (what(n)) return [Date.now() - t, n]; await sleep(60); } return [null, n]; };
 const loud = n => n.phase === 'playing' && n.peak > .01;
 try {
@@ -57,7 +57,7 @@ try {
     await sleep(700);
     const there = await p.evaluate(name => { const b = [...document.querySelectorAll('.ps-songs li:first-child .ps-from button')].find(e => e.ariaLabel.endsWith(name)); b?.click(); return !!b; }, service);
     if (!there) { console.log(`    not on ${service}`); await p.keyboard.press('Escape'); continue; }
-    [ms, n] = await until(x => loud(x) && x.kind === 'stage' && x.wish === 'playing');
+    [ms, n] = await until(x => loud(x) && x.kind === 'stage' && x.wish === 'playing' && x.link.includes(service.toLowerCase())); // YouTube may show an ad first
     say(ms, `the same from ${service}`, `heard after ${ms} ms: ${JSON.stringify(n)}`);
     await sleep(1500);
   }

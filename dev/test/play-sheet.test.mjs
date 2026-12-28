@@ -412,6 +412,10 @@ test('a computer in Home: one field finds everything, and a sign says where from
   await frames();
   assert.deepEqual(await seen(), ['Play', 'Previous', 'Next', 'Song or artist, or paste a link', 'Play a tab', 'Invite', 'More'].sort((a, b) => (a === 'Previous' ? -1 : 0)));
   assert.equal(await text('.now-from'), 'Paused, from Home, Spotify');
+  assert.equal(await page.$eval('.now-title', e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 3), true, 'its whole name can be read');
+  await page.evaluate(() => unison.mockTakeover(unison.state.devices[1].id, { title: 'Kerala, Bonobo', kind: 'tab', controls: { paused: false, position: 9000, duration: 206000, index: 0, count: 2 } }));
+  await page.waitForFunction(() => /^0:1\d$/.test(document.querySelector('.now .keys-bar .num').textContent), { timeout: 4000 }); // the position moves
+  assert.equal(await page.$eval('.now-title', e => e.scrollWidth <= e.clientWidth), true);
   await page.click('.now-find');
   await frames();
   const [sheet, slab] = await page.evaluate(() => ['.ps', '.now'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { right: r.right, bottom: r.bottom, top: r.top }; }));
