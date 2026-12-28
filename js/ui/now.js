@@ -8,6 +8,7 @@ import { SERVICES, mark } from './services.js';
 const TILT = 24;          // degrees, as the notes lie
 const SWEEP = 620;        // ms
 const BAR_STEP = 13, BAR_GAP = 5; // px
+const FROM = { tab: 'Spotify', stage: { spotify: 'Spotify', soundcloud: 'SoundCloud', youtu: 'YouTube', vimeo: 'Vimeo', mixcloud: 'Mixcloud' } };
 const LONG = 26;          // letters; a longer title is set smaller
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -70,6 +71,13 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
       { duration: SWEEP, easing: 'cubic-bezier(.3, .7, .2, 1)' }).onfinish = gone;
   }
 
+  // In Home everything comes from the same device: what tells more is the service.
+  function fromHome({ playing, wish, offers }) {
+    const { stage } = FROM, link = wish?.state === 'playing' ? wish.link : '';
+    const service = playing.kind === 'tab' ? offers?.spotify && FROM.tab : playing.kind === 'stage' && stage[Object.keys(stage).find(k => link.includes(k))];
+    return `${playing.controls?.paused ? 'Paused, from' : 'From'} ${playing.name}${service ? `, ${service}` : ''}`;
+  }
+
   const seen = {};
   function draw(state, taken) {
     const who = whoPlays(state);
@@ -79,7 +87,7 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
     const mute = state.phase === 'paused' && source && !playing?.controls;
     // Spotify without a login gives 30 seconds of each song. Only a tab with one's own account has all of it.
     const isPreview = !!(playing?.controls?.preview || source?.controls?.preview);
-    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on, isHome, isOne, state.home && playing?.controls?.paused, state.offers?.spotify].join('|');
+    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on, isHome, isOne, state.home && playing && fromHome(state), state.offers?.spotify].join('|');
     keys.draw(state);
     if (key === seen.key) return;
     seen.key = key;
@@ -94,8 +102,9 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
       : waiting ? waiting.on ? `Press Play on ${waiting.on}` : 'Coming'
         : !who ? isOne ? 'Pick a song. Everybody hears it.' : canTab ? 'Everything in the tab goes to all devices.' : 'Every device here plays along.'
           : isPreview ? 'Only a preview, 30 seconds'
+            : state.home && playing.name === state.hostName ? fromHome(state)
             : who.self ? mute ? 'No sound yet. Press play in the tab.' : `From ${thisDevice(state)}`
-              : taken ? `${who.name} took over` : `${state.home && playing.controls?.paused ? 'Paused, from' : 'From'} ${who.name}`);
+              : taken ? `${who.name} took over` : `From ${who.name}`);
     el.classList.toggle('waits', !!waiting);
     el.classList.toggle('asks', !!waiting?.on);
     hide(keys.el, !playing?.controls || !!waiting); // they belong to the song that is on its way out

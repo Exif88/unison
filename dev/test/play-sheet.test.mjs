@@ -390,7 +390,7 @@ test('at home: three services by name, the search below, everything else behind 
   await page.evaluate(() => window.unison.mockHome({ playing: 'Golden Brown, The Stranglers' }));
   await frames();
   assert.equal(await text('.now-title'), 'Golden Brown, The Stranglers');
-  assert.equal(await text('.now-from'), 'From Home');
+  assert.equal(await text('.now-from'), 'From Home, Spotify');
   assert.equal(await place(), before);
   await set({ offers: null });
   await frames();
@@ -411,7 +411,7 @@ test('a computer in Home: one field finds everything, and a sign says where from
   await page.evaluate(() => unison.mockTakeover(unison.state.devices[1].id, { title: 'Golden Brown, The Stranglers', kind: 'tab', controls: { paused: true, position: 9000, duration: 206000, index: 0, count: 2 } }));
   await frames();
   assert.deepEqual(await seen(), ['Play', 'Previous', 'Next', 'Song or artist, or paste a link', 'Play a tab', 'Invite', 'More'].sort((a, b) => (a === 'Previous' ? -1 : 0)));
-  assert.match(await text('.now-from'), /^Paused, from Home$/);
+  assert.equal(await text('.now-from'), 'Paused, from Home, Spotify');
   await page.click('.now-find');
   await frames();
   const [sheet, slab] = await page.evaluate(() => ['.ps', '.now'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { right: r.right, bottom: r.bottom, top: r.top }; }));

@@ -174,7 +174,7 @@ class Page:
                     return True
             except (RuntimeError, TimeoutError):
                 pass
-            time.sleep(0.5)
+            time.sleep(0.15)
         return False
 
 
@@ -474,7 +474,7 @@ class Home:
             if not self.spotify.wait(f'!({HEARS}).away', 8):
                 raise RuntimeError('it stays on the other device')
             log('fetched from another device')
-        before = self.spotify.run(HEARS)['song']
+        was = self.spotify.run(HEARS)
         at = self.spotify.run(SPOT % json.dumps(path), 12)
         if not at:
             raise RuntimeError('there is nothing to press')
@@ -485,11 +485,15 @@ class Home:
         until = time.monotonic() + 8
         while True:
             s = self.spotify.run(HEARS)
-            if s['plays'] and (s['song'] != before or at == 'on' or s['at'] < 4000):
+            # The same song once more counts as well, from its beginning or from where it was paused.
+            if s['plays'] and (not was['plays'] or at == 'on' or s['song'] != was['song'] or s['at'] < was['at']):
                 break
             if time.monotonic() > until:
                 raise RuntimeError('it does not start')
             time.sleep(0.08)
+        if s['at'] > 3000:                             # it was paused in the middle some time ago; now somebody wants to hear it
+            self.spotify.run(PRESS % ('"seek"', '0'))
+            s['at'] = 0
         if self.room.run(ROOM)['by'] != 'tab':
             self.take_spotify()
         self.plays, self.by = True, 'tab'

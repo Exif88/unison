@@ -30,6 +30,7 @@ const LATE_MS = 900;             // how long the slower sources may take once th
 const MOST = 12;                 // results
 const TRIES = 3;                 // videos of one song
 const ANSWER_MS = 8000;          // the room says at once where a link went
+const PIECE_MS = 900;            // after so long a player has said whether it has the whole song
 const PLAYS_MS = 130_000;        // somebody may have to walk to the computer and press Play
 
 // It is about this link, so another one may do. Everything else is about the device or the room.
@@ -144,7 +145,8 @@ export function createFinder({ session }) {
       if (!link || (only && only !== source)) continue;
       const { ok, code, message } = await put(link, name);
       go();
-      if (ok) return { source, link };
+      if (ok && !(source === 'soundcloud' && !only && song.links.youtube?.length && await isPiece())) return { source, link };
+      go();
       if (code && !LINKS_FAULT.test(code)) throw fail(code, message || 'It did not start.');
       overcome();
     }
@@ -165,11 +167,18 @@ export function createFinder({ session }) {
         if (ok) return { source: 'youtube', link };
         if (code && !LINKS_FAULT.test(code)) throw fail(code, message || 'It did not start.');
         wasSlow ||= code === 'link-failed'; // the next time it may work
+        if (song.links.spotify || song.links.soundcloud) checked.set(id, Promise.resolve(false)); // there are others to try first
         overcome();
       }
     }
     if (mayAsk() && !wasSlow) { nowhere.add(song.id); answers.clear(); } // it was looked for everywhere
     throw fail('song-nowhere', 'Nobody lets other pages play this song. Another version may do.');
+  }
+
+  // SoundCloud gives only 30 seconds of some songs, and tells so only once they play.
+  async function isPiece() {
+    for (const from = Date.now(); Date.now() - from < PIECE_MS; await wait(50)) if (session.state.playing?.controls?.preview) return true;
+    return false;
   }
 
   const NO = {

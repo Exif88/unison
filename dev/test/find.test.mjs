@@ -341,6 +341,11 @@ test('Home finds it, and it plays from the first place that has it, or from the 
   assert.equal((await finder.play(song, 'youtube')).link, 'https://www.youtube.com/watch?v=7KIHvuMl4Kk');
   session.busy = true;
   assert.equal((await finder.play(song)).source, 'soundcloud', 'Spotify does not start: the next one');
+  // Only a piece of it on SoundCloud: YouTube has all of it. Unless somebody wants it from there.
+  session.set({ playing: { controls: { preview: true } } });
+  assert.equal((await finder.play(song)).source, 'youtube');
+  assert.equal((await finder.play(song, 'soundcloud')).source, 'soundcloud');
+  session.set({ playing: null });
   // It does not answer: the search every room has.
   session.askHome = async () => { throw Object.assign(new Error('no'), { code: 'not-heard' }); };
   world.wikidata = () => [wd('Q1', 'Queen of Hearts', 'Somebody', 'aaaaaaaaaaa')];

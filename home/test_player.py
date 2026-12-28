@@ -148,6 +148,13 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.home.spotify.pressed, ['this device', 'song'])
         self.assertTrue(any("chooseSource('tab')" in e for e in self.home.room.ran))
 
+    def test_the_same_song_once_more(self):
+        self.home.spotify.same = True                   # it was paused, and goes on under the same name
+        t = player.time.monotonic()
+        self.assertEqual(self.ask(n=3, play='track/' + 'a' * 22)['ok'], True)
+        self.assertLess(player.time.monotonic() - t, 1)
+        self.assertEqual(self.home.spotify.buttons, ['"seek"'], 'from its beginning')
+
     def test_nothing_is_pressed_while_it_stays_elsewhere(self):
         self.home.spotify.away = self.home.spotify.stays = True
         self.assertEqual(self.ask(n=4, play='track/' + 'a' * 22), {'n': 4, 'code': 'link-failed'})
@@ -179,14 +186,14 @@ class Room(FakePage):
 
 
 class Spotify:
-    away = stays = broken = plays = False
+    away = stays = broken = plays = same = False
 
     def __init__(self):
         self.pressed, self.buttons, self.next = [], [], None
 
     def run(self, expression, timeout=15):
         if expression == player.HEARS:
-            return {'away': self.away, 'plays': self.plays and not self.away, 'song': 'New' if self.plays else 'Old', 'artist': 'A', 'at': 0, 'long': 1000, 'login': False}
+            return {'away': self.away, 'plays': self.plays and not self.away, 'song': 'New' if self.plays and not self.same else 'Old', 'artist': 'A', 'at': 5000 if self.same else 0, 'long': 1000, 'login': False}
         if expression == player.HERE:
             self.next = 'this device'
             return [1, 1]
