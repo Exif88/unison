@@ -3,6 +3,7 @@
 // slab every device has: what plays, from whom, and the search for a song (now.js).
 import { MARK, h, icon, put } from './bits.js';
 import { createAsked } from './asked.js';
+import { createInvite } from './invite.js';
 import { createLineUp, isLiningUp, offersLineUp } from './line-up.js';
 import { createNow } from './now.js';
 import { createPlaySheet } from './play-sheet.js';
@@ -54,13 +55,14 @@ export function mountSat(root, session, { goHome }) {
   const emberNote = h('i');
   const ember = h('div', { class: 'sat-ember', 'aria-hidden': 'true' }, emberNote);
   const hint = h('p', { class: 'sat-hint gone' }, 'Tap for the volume');
-  const tap = h('button', { class: 'sat-tap', type: 'button', 'aria-label': 'Controls', 'aria-expanded': 'false', onclick: () => openSheet(!sheetOpen()) });
+  const tap = h('button', { class: 'sat-tap', type: 'button', 'aria-label': 'Controls', 'aria-expanded': 'false', onclick: () => (invite.isOpen ? invite.close() : openSheet(!sheetOpen())) });
   const lift = h('div', { class: 'sat-lift' }, glow, h('div', { class: 'sat-shade' }), who);
   const play = h('section', { class: 'sat-play' }, lift, ember, hint, tap);
 
   const mine = createMine(session);
   const plays = createPlaySheet({ session, mine, redraw: () => { if (size.w) draw(); } });
-  const now = createNow({ session, sheet: plays, mine });
+  const invite = createInvite({ code: state.room, title: () => (state.home && state.hostName ? `Invite to ${state.hostName}` : 'Invite'), onchange: () => { if (invite.isOpen) { openSheet(false); hint.classList.add('gone'); } touch(); makeRoom(); } });
+  const now = createNow({ session, sheet: plays, mine, invite: () => invite.open() });
   const keys = createKeys(session);
   const lineUp = createLineUp({ session });
   lineUp.el.hidden = !offersLineUp(session);
@@ -150,7 +152,7 @@ export function mountSat(root, session, { goHome }) {
   const flashBig = h('p', { class: 'sat-big' });
   const flash = h('div', { class: 'sat-flash', 'aria-hidden': 'true' }, flashBig);
   const say = h('p', { class: 'sr-only', 'aria-live': 'polite' });
-  const view = h('main', { class: 'sat' }, play, ready, wait, top, sheet, now.el, flash, say, plays.el, asked.el);
+  const view = h('main', { class: 'sat' }, play, ready, wait, top, sheet, now.el, invite.el, flash, say, plays.el, asked.el);
   root.append(view);
 
   // ---------------------------------------------------------------- drawing
@@ -182,7 +184,7 @@ export function mountSat(root, session, { goHome }) {
       if (face === 'play') {
         arrive = 0;
         fitDock();
-      } else openSheet(false);
+      } else { openSheet(false); invite.close(); }
       touch();
     }
     view.style.setProperty('--device', face === 'play' || seen ? state.color : 'var(--text)');
@@ -401,8 +403,9 @@ export function mountSat(root, session, { goHome }) {
     const beside = matchMedia('(min-aspect-ratio: 13/10)').matches; // as in css/sat.css
     // Where the slab is tall there is less room above it: then all of it stands a little higher.
     const free = size.h - now.el.offsetHeight - size.h / 2 - 104;
-    const by = !sheetOpen() ? [0, face === 'play' && !beside ? Math.min(0, free) : 0] : beside ? [-sheet.offsetWidth / 2, 0]
-      : [0, -Math.min(sheet.offsetHeight / 2, size.h * .28)];
+    const over = sheetOpen() ? sheet : invite.isOpen ? invite.el : null;
+    const by = !over ? [0, face === 'play' && !beside ? Math.min(0, free) : 0] : beside ? [-over.offsetWidth / 2, 0]
+      : [0, -Math.min(over.offsetHeight / 2, size.h * .28)];
     lift.style.transform = `translate(${by[0]}px, ${by[1]}px)`;
   }
   const ticking = setInterval(() => { if (sheetOpen() && !document.hidden) keys.tick(); }, 500);
@@ -469,7 +472,7 @@ export function mountSat(root, session, { goHome }) {
   // Slow housekeeping: dim a screen nobody touches, and move what stands still. All phones move by the same amount at
   // the same time, so the line through them stays one line.
   const rest = setInterval(() => {
-    if (face === 'play' && !sheetOpen() && performance.now() - touched > DIM_AFTER) view.dataset.dim = '';
+    if (face === 'play' && !sheetOpen() && !invite.isOpen && performance.now() - touched > DIM_AFTER) view.dataset.dim = '';
     if (away) draw(); // no news arrives while it is lost, but the words change after a while
     const n = Math.floor(Date.now() / DRIFT_EVERY);
     const x = [0, 9, 4, -7, -10, -3, 6, 0][n % 8], y = [0, 5, -6, -9, 3, 9, -4, 7][n % 8];
@@ -488,7 +491,7 @@ export function mountSat(root, session, { goHome }) {
     document.body.style.backgroundColor = colour || before.ground;
   }
 
-  const onkey = e => { if (e.key === 'Escape' && !plays.el.open) openSheet(false); };
+  const onkey = e => { if (e.key === 'Escape' && !plays.el.open) { openSheet(false); invite.close(); } };
   const onshow = () => { touch(); tick(); };
   const watch = new ResizeObserver(measure);
   view.addEventListener('pointerdown', touch);

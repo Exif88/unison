@@ -1,0 +1,57 @@
+/* "Invite" (js/ui/invite.js): in the room and on the start page. Always chalk with dark letters, whatever plays: a camera reads that best. */
+.inv {
+  position: absolute; z-index: 4; padding: 22px max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: #E9E6DF; color: #0E0F11; animation: inv-in .32s var(--ease);
+  -webkit-user-select: none; user-select: none;
+}
+.inv[hidden] { display: none !important; }
+@keyframes inv-in { from { transform: translateY(60px); opacity: 0; } }
+.inv :focus-visible { outline-color: currentColor; }
+.inv header { display: flex; align-items: center; justify-content: space-between; }
+.inv h2 { font-size: 26px; font-weight: 690; letter-spacing: -.035em; line-height: 1.1; }
+.inv-shut { position: relative; z-index: 1; display: grid; place-items: center; flex: none; width: 48px; height: 48px; margin: -10px -12px -10px 0; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; }
+/* --size is the code itself; the picture brings an empty edge of two fields along, which the camera needs. */
+.inv-qr { width: calc(var(--size) * 33 / 29); height: calc(var(--size) * 33 / 29); margin-left: calc(50% - var(--size) * 33 / 58); }
+.inv-qr svg { width: 100%; height: 100%; }
+.inv-code { display: flex; justify-content: space-between; width: var(--size); margin: 0 auto; font-size: calc(var(--size) * .17); font-weight: 700; line-height: 1; -webkit-user-select: text; user-select: text; }
+.inv-how { font-size: 17px; line-height: 1.3; }
+.inv-give {
+  width: 100%; min-height: 58px; border: 0; border-radius: 18px; background: #0E0F11; color: #EFEDE8; font-size: 19px; font-weight: 640; letter-spacing: -.02em;
+  transition: transform .15s var(--ease), background .15s;
+}
+.inv-give:active { transform: scale(.985); }
+@media (hover: hover) {
+  .inv-give:hover { background: #24272B; }
+  .inv-shut:hover { background: rgb(14 15 17 / .1); }
+}
+
+/* A phone: a sheet from below, over the slab. */
+.inv { left: 0; right: 0; bottom: 0; --size: min(284px, 100vw - 96px, 100vh - 330px); border-radius: 26px 26px 0 0; }
+.inv-qr { margin-top: 4px; }
+.inv-how { margin: 12px 0 18px; text-align: center; }
+
+/* A tablet or a computer: a card. In the room it stands on the slab, on the start page it takes the place of the words. */
+@media (min-width: 641px) and (min-height: 521px) {
+  .inv { left: auto; right: 20px; width: 400px; padding: 26px 26px 22px; --size: min(348px, 100vh - 440px); }
+  .inv-how { text-align: left; }
+  .sat .inv { bottom: calc(var(--dock) - 1px); }
+}
+.hm.wide .inv {
+  left: var(--x); right: auto; top: calc(var(--u) * 10.6); bottom: auto; width: max(300px, calc(var(--u) * 32.2)); padding: 24px 26px 26px; border-radius: 26px;
+  --size: min(100vh - var(--u) * 10.6 - 250px, max(300px, var(--u) * 32.2) - 52px);
+}
+/* Nothing looks out from under the card. */
+.hm.wide:has(.inv:not([hidden])) :is(h1, .hm-doors, .hm-ways) { visibility: hidden; }
+/* A phone lying on its side: the code beside the words. */
+@media (min-aspect-ratio: 13/10) and (max-height: 520px) {
+  .sat .inv, .hm.wide .inv {
+    left: 0; right: 0; top: 0; bottom: 0; width: auto; border-radius: 0; --size: min(100vh - 86px, 42vw);
+    display: grid; grid-template: auto 1fr auto auto / auto minmax(0, 1fr); column-gap: 40px; align-items: center; padding-block: 18px max(18px, env(safe-area-inset-bottom));
+  }
+  .inv header { grid-area: 1 / 2; }
+  .inv-qr { grid-area: 1 / 1 / 5 / 2; margin: 0; }
+  .inv-code { grid-area: 2 / 2; width: 100%; max-width: 300px; margin: 0; font-size: 44px; }
+  .inv-how { grid-area: 3 / 2; margin: 0 0 12px; text-align: left; }
+  .inv-give { grid-area: 4 / 2; }
+}
+@media (prefers-reduced-motion: reduce) { .inv { animation: none; } }

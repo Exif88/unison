@@ -18,7 +18,8 @@ function read() {
 export const rooms = {
   list: () => read().sort((a, b) => !!b.home - !!a.home || b.at - a.at).map(({ code, name, home }) => ({ code, name, home: !!home })),
   note({ code, name, home }) {
-    const others = read().filter(r => r.code !== code).sort((a, b) => !!b.home - !!a.home || b.at - a.at);
+    // The one that is always there got a new code: the old one opens nothing any more.
+    const others = read().filter(r => r.code !== code && !(home && r.home && r.name === name)).sort((a, b) => !!b.home - !!a.home || b.at - a.at);
     remember.set('rooms', [{ code, name, home: !!home, at: Date.now() }, ...others].slice(0, MOST));
   },
   forget(code) { remember.set('rooms', read().filter(r => r.code !== code)); },

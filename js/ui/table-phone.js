@@ -3,7 +3,7 @@
 //
 //   tablePhone(stage, { words, join, input, typing }) → { typed(n), joined(), opened(), near(), destroy() }
 //     stage   an empty .tp (css/table.css)          words   what stands below: the scene takes the room above it
-//     join    the part with the places for a code, and its input: both move above the keyboard while somebody types
+//     join    the part with the places for a code, and its input: it moves above the keyboard while somebody types
 //     typing(yes)   somebody types and the keyboard covers the lower half
 import { DEVICES, clock, isCalm } from './together.js';
 
@@ -342,12 +342,12 @@ export function tablePhone(stage, { words, join, input, typing }) {
     align();
     if (calm && last) draw(last);
   }
-  // The first letters of the three lines stand on one edge with the button: take away the air a letter brings along.
+  // The first letters of the two lines stand on one edge with what is below: take away the air a letter brings along.
   const pen = document.createElement('canvas').getContext('2d');
   function align() {
     const h1 = words.querySelector('h1'), style = getComputedStyle(h1);
     pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    for (const line of [...h1.children].slice(0, 3)) { // the fourth goes on in the third line
+    for (const line of h1.children) {
       const letter = line.textContent[0];
       line.style.marginLeft = `${(pen.measureText(letter).actualBoundingBoxLeft - (letter === 'E' ? 0 : .5)).toFixed(2)}px`;
     }
@@ -448,7 +448,7 @@ export function tablePhone(stage, { words, join, input, typing }) {
 
   // ---------------------------------------------------------------- the keyboard of a real phone
   // It covers the lower half. The places move right above it, the scene stays in view: that is where the letters light up.
-  const NOTE = 34; // the line about a wrong letter stands under the places
+  const AIR = 14;
   const seenPart = window.visualViewport;
   function makeRoom() {
     const covered = innerHeight - seenPart.height;
@@ -456,8 +456,8 @@ export function tablePhone(stage, { words, join, input, typing }) {
     typing(now);
     if (!now) { join.style.transform = stage.style.transform = ''; return; }
     const bottom = seenPart.offsetTop + seenPart.height;
-    join.style.transform = `translateY(${Math.round(bottom - NOTE - words.offsetTop - join.offsetTop - join.offsetHeight)}px)`;
-    const spare = seenPart.height - join.offsetHeight - NOTE - stage.clientHeight * .5;
+    join.style.transform = `translateY(${Math.round(bottom - AIR - words.offsetTop - join.offsetTop - join.offsetHeight)}px)`;
+    const spare = seenPart.height - join.offsetHeight - AIR - stage.clientHeight * .5;
     stage.style.transform = `translateY(${Math.round(seenPart.offsetTop + Math.min(0, spare))}px)`;
   }
   const left = () => setTimeout(makeRoom, 60);

@@ -6,7 +6,7 @@
 //
 // It also runs inside a satellite's page, when that device carries on for one that is gone (sat.js, `given`): with the sound,
 // the signal, the places and the time that are there already.
-import { COLORS, OWN_RELAY, RATE, VERSION, newCode, isCode } from '../config.js';
+import { COLORS, RATE, VERSION, linkFor, newCode, isCode } from '../config.js';
 import { now } from '../time.js';
 import { createStore, remember, newId } from './store.js';
 import { DelayKeeper, needWhen, roomNeed } from './delay.js';
@@ -56,8 +56,6 @@ export function createHostSession(given = null) {
   keep('room', room, area);
   keep('term', term, area);
 
-  const query = OWN_RELAY ? '?relay=' + encodeURIComponent(OWN_RELAY) : '';
-  const linkFor = code => `${location.origin}${location.pathname.replace(/index\.html$/, '')}${query}#${code}`;
   const seats = given?.seats || remember.get('seats', area) || {}; // id → what was decided here about that device
   const place = { x: 0, y: -0.8, ...seats[selfId] };
   const self = {

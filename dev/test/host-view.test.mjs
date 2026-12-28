@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lab } from '../lab.mjs';
+import { readQr } from './read-qr.mjs';
 
 let l, page;
 const errors = [];
@@ -45,7 +46,7 @@ const frames = () => page.evaluate(() => new Promise(done => { let n = 4; const 
 
 test('home: a code in lower case jumps in by itself', async () => {
   await open('&home');
-  await page.click('.hm-code');
+  await press('Type a code');
   await page.keyboard.type('k7m-x2');
   assert.equal(await text('.hm-cells'), 'K7MX2');
   assert.equal(await page.evaluate(() => location.hash), '');
@@ -55,9 +56,11 @@ test('home: a code in lower case jumps in by itself', async () => {
 
 test('home: a pasted link works, a letter no code has is explained', async () => {
   await open('&home');
-  await page.click('.hm-code');
+  await press('Type a code');
+  assert.equal(await shown('.hm-where'), true);
   await page.keyboard.type('o');
   assert.match(await text('#hm-note'), /never contain/);
+  assert.equal(await shown('.hm-where'), false, 'one line at a time');
   await page.evaluate(() => {
     const input = document.querySelector('.hm-code input');
     input.value = 'https://somewhere.example/unison/#p4rty9';
@@ -66,19 +69,25 @@ test('home: a pasted link works, a letter no code has is explained', async () =>
   await page.waitForFunction(() => location.hash === '#P4RTY9', { timeout: 3000 });
 });
 
-test('home: open a room or type a code, and both fit on the first screen, lying and standing', async () => {
+test('home: all ways in fit on the first screen, lying and standing', async () => {
   for (const [w, h] of [[1920, 1080], [1440, 931], [1024, 700], [844, 390], [820, 1180], [390, 844], [390, 664], [360, 640]]) {
     await open('&home', w, h);
     await page.waitForSelector(w > h ? '.hm.wide .tw .screen' : '.hm.tall .tp .screen');
-    const at = await page.evaluate(() => ['.hm h1', '.hm-go', '.hm-ask', '.hm-cells', '.hm-foot'].map(s => {
-      const r = document.querySelector(s).getBoundingClientRect();
-      return { s, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-    }));
-    for (const r of at) assert.ok(r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h, `${w}x${h}: ${JSON.stringify(r)}`);
-    for (const a of at) for (const b of at) {
-      const apart = a === b || a.right <= b.left || b.right <= a.left || a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
-      assert.ok(apart, `${w}x${h}: ${a.s} lies on ${b.s}`);
-    }
+    const look = async (...all) => {
+      const at = await page.evaluate(list => list.map(s => {
+        const r = document.querySelector(s).getBoundingClientRect();
+        return { s, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }), all);
+      for (const r of at) assert.ok(r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h && r.right > r.left, `${w}x${h}: ${JSON.stringify(r)}`);
+      for (const a of at) for (const b of at) {
+        const apart = a === b || a.right <= b.left || b.right <= a.left || a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
+        assert.ok(apart, `${w}x${h}: ${a.s} lies on ${b.s}`);
+      }
+    };
+    await look('.hm h1', '.hm-tile', '.hm-go', '.hm-go:last-child');
+    await press('Home');
+    await look('.hm h1', '.hm-tile', '.hm-go');
+    await look('.hm-asks h2', '.hm-ask', '.hm-cells', '.hm-where', '.hm-back');
   }
   await open('&home', 390, 844);
   await press('Open a room');
@@ -90,7 +99,7 @@ test('home: every letter of a code puts one device on, and turning the window ch
   await page.waitForSelector('.tw .screen');
   const dark = () => page.$$eval('.tw .dev.dark', all => all.length);
   assert.equal(await dark(), 0, 'nobody types: all are on');
-  await page.click('.hm-code');
+  await press('Type a code');
   await page.keyboard.type('k7');
   assert.equal(await dark(), 4, 'two of six are on'); // the notebook has two parts, and is on
   assert.equal(await page.$$eval('.hm-cells .on', all => all.length), 2);
@@ -98,36 +107,70 @@ test('home: every letter of a code puts one device on, and turning the window ch
   await page.waitForSelector('.tp .screen');
   assert.equal(await page.$('.tw'), null);
   assert.equal(await text('.hm-cells'), 'K7', 'what was typed stays');
-  await page.evaluate(() => { const input = document.querySelector('.hm-code input'); input.value = ''; input.dispatchEvent(new Event('input')); });
+  await page.keyboard.press('Escape');
+  assert.equal(await shown('.hm-home'), true);
+  assert.equal(await text('.hm-cells'), '', 'and is gone after going back');
 });
 
-test('start page: a room one was in comes first and large, and can be forgotten', async () => {
-  const known = async list => {
-    await open('&home', 390, 844);
-    await page.evaluate(l => { localStorage['unison.rooms'] = JSON.stringify(l.map(r => ({ at: Date.now(), ...r }))); }, list);
-    await page.reload();
-    await page.waitForSelector('.hm');
-    await sleep(200);
-  };
-  const names = () => page.$$eval('.hm-room > :first-child', all => all.map(e => e.textContent));
-  await known([{ code: 'P4RTY9', name: 'MacBook' }, { code: 'K7MX2P', name: 'Home', home: true, at: 5 }, { code: 'AAAAAA', name: 'Last week', at: 5 }]);
-  assert.deepEqual(await names(), ['Home', 'MacBook'], 'the one that is always there first and for good, others for a day');
-  const [big, small] = await page.$$eval('.hm-room', all => all.map(e => e.getBoundingClientRect().height));
-  assert.ok(big > 1.5 * small);
-  assert.equal(await shown('.hm-code'), false);
+const known = async (list, width = 390, height = 844) => {
+  await open('&home', width, height);
+  await page.evaluate(l => { localStorage['unison.rooms'] = JSON.stringify(l.map(r => ({ at: Date.now(), ...r }))); }, list);
+  await page.reload();
+  await page.waitForSelector('.hm');
+  await sleep(200);
+};
+const HOME = { code: 'K7MX2P', name: 'Home', home: true };
+
+test('start page: Home is there for everybody, and asks for its code once', async () => {
+  await known([]);
+  assert.equal(await text('.hm-home'), 'Home');
+  assert.equal(await text('.hm-once'), 'Needs its code once');
+  assert.equal(await page.$('.hm-invite'), null, 'who was never in there has nothing to give away');
+  await page.click('.hm-home');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.hm-code input')), true, 'one tap, and one types');
+  assert.equal(await text('.hm-asks h2'), 'Home');
+  assert.equal(await text('.hm-where'), 'Ask somebody who has been in Home.');
+  await page.click('.hm-back');
   await press('Type a code');
-  assert.equal(await page.evaluate(() => document.activeElement.matches('.hm-code input')), true);
-  await page.click('.hm-room:nth-child(2) .hm-forget');
-  assert.deepEqual(await names(), ['Home']);
-  await page.click('.hm-room .hm-forget');
-  assert.equal(await shown('.hm h1'), true, 'as on the first day');
-  assert.equal(await page.evaluate(() => localStorage['unison.rooms']), '[]');
-  // A computer that knows a room is asked, too.
-  await known([{ code: 'K7MX2P', name: 'Home', home: true }]);
+  assert.equal(await text('.hm-asks h2'), 'Another room');
+  // The name is public, the code is not: nothing the page loads contains one that opens the room.
+  const { list, note } = await page.evaluate(async () => {
+    const { rooms } = await import('/js/session/rooms.js');
+    localStorage['unison.rooms'] = '[]';
+    rooms.note({ code: 'K7MX2P', name: 'Home', home: true });
+    rooms.note({ code: 'P4RTY9', name: 'MacBook', home: false });
+    const note = rooms.list().map(r => r.code);
+    rooms.note({ code: 'QRSTUV', name: 'Home', home: true }); // it got a new code
+    return { note, list: rooms.list().map(r => r.code) };
+  });
+  assert.deepEqual(note, ['K7MX2P', 'P4RTY9']);
+  assert.deepEqual(list, ['QRSTUV', 'P4RTY9'], 'never two of them');
+});
+
+test('start page: whoever was in Home is in with one tap, and can invite from there', async () => {
+  const names = () => page.$$eval('.hm-room > :first-child', all => all.map(e => e.textContent));
+  await known([{ code: 'P4RTY9', name: 'MacBook' }, { ...HOME, at: 5 }, { code: 'AAAAAA', name: 'Last week', at: 5 }]);
+  assert.equal(await page.$('.hm-once'), null);
+  assert.deepEqual(await names(), ['MacBook'], 'other rooms below it, for a day');
+  await page.click('.hm-forget');
+  assert.deepEqual(await names(), []);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage['unison.rooms']).map(r => r.code).join()), 'K7MX2P');
+  for (const [w, h] of [[390, 844], [1440, 900], [844, 390]]) {
+    await known([HOME], w, h);
+    await page.click('.hm-invite');
+    await page.waitForSelector('.inv-qr svg');
+    await sleep(400);
+    assert.equal(await text('.inv h2'), 'Invite to Home');
+    assert.equal(readQr(await page.screenshot({ type: 'png' })), `${l.url}/#K7MX2P`, `${w}x${h}: a camera reads the way into the room`);
+    await page.keyboard.press('Escape');
+    assert.equal(await shown('.inv'), false);
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'hm-invite');
+  }
+  // A computer that knows it is asked, too, and needs one click only.
   await asPhone(false);
   await page.reload();
-  await page.waitForSelector('.hm-room');
-  await page.click('.hm-room button');
+  await page.waitForSelector('.hm-home');
+  await page.click('.hm-home');
   await page.waitForFunction(() => location.hash === '#K7MX2P');
   await page.waitForFunction(() => window.unison && window.unison.state.phase !== 'ready', { timeout: 5000 }); // no second tap
   await page.evaluate(() => localStorage.clear());

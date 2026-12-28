@@ -1,8 +1,10 @@
-// The first page: devices lying on a dark table, one sentence, two ways in. A device that was in a room before gets that room by
-// name, large, where the sentence stands otherwise, and one tap brings it back in.
-import { CODE_LENGTH, cleanCode, isCode } from '../config.js';
+// The first page: devices lying on a dark table, and the ways in. "Home", the room that is always there, stands large on every
+// device. The first tap asks for its code; from then on one tap brings the device in, and it can invite others from here, also
+// when nobody is in the room.
+import { CODE_LENGTH, HOME, cleanCode, isCode } from '../config.js';
 import { joinByTap, rooms } from '../session/rooms.js';
-import { MARK, h, icon } from './bits.js';
+import { MARK, h, hide, icon, put } from './bits.js';
+import { createInvite } from './invite.js';
 
 // A wide window lays the table out beside the words, anything else above them.
 const WIDE = '(min-width: 700px) and (min-aspect-ratio: 11/10)';
@@ -43,16 +45,20 @@ export function codeField(join, { changed, blink = 180 } = {}) {
     el: h('div', { class: 'hm-field' }, h('label', { class: 'hm-code' }, input, h('span', { class: 'hm-cells', 'aria-hidden': 'true' }, cells)), note),
     input,
     focus: () => input.focus(),
+    clear() { input.value = ''; input.dispatchEvent(new Event('input')); },
     stop: () => clearTimeout(joining),
   };
 }
 
 export function mountHome(root, { host, join }) {
   const known = rooms.list();
+  const home = known.find(r => r.home);
+  const name = home?.name || HOME;
   let scene = null;
   let length = 0;
+  const enterBy = room => { joinByTap(room); join(room); };
 
-  // ---------------------------------------------------------------- the two ways in
+  // ---------------------------------------------------------------- Home, and the six places in the same spot
   const code = codeField(join, {
     blink: 620, // long enough to see all of them light up together
     changed(n) {
@@ -62,38 +68,59 @@ export function mountHome(root, { host, join }) {
     },
   });
   code.input.id = 'hm-code';
-  const enter = h('section', { class: 'hm-join' }, h('label', { class: 'hm-ask', for: 'hm-code' }, 'Join one with its code'), code.el);
-  const open = h('button', { class: 'hm-go', type: 'button', onclick() { scene?.opened(); host(); } }, 'Open a room');
-  const near = () => scene?.near(open.matches(':hover, :focus-visible'));
-  for (const type of ['pointerenter', 'pointerleave', 'focus', 'blur']) open.addEventListener(type, near);
-  const ask = () => { type.hidden = true; enter.hidden = false; view.classList.add('asks'); };
-  const type = h('button', { class: 'hm-go hm-type', type: 'button', onclick() { ask(); code.focus(); } }, 'Type a code');
-  type.hidden = !known.length;
-  enter.hidden = !!known.length;
+  const invite = home && createInvite({ code: home.code, title: () => `Invite to ${name}` });
+  const door = h('div', { class: 'hm-door' },
+    h('button', { class: 'hm-home', type: 'button', onclick: () => (home ? enterBy(home.code) : ask(true)) }, name),
+    home ? h('button', { class: 'hm-invite', type: 'button', onclick: () => invite.open() }, icon('invite', 20), 'Invite')
+      : h('p', { class: 'hm-once' }, 'Needs its code once'));
+  const whose = h('h2');
+  const where = h('p', { class: 'hm-where' });
+  const label = h('label', { class: 'hm-ask', for: 'hm-code' });
+  const asks = h('section', { class: 'hm-asks', hidden: true }, whose, label, code.el, where,
+    h('button', { class: 'hm-back', type: 'button', 'aria-label': 'Back', onclick: () => back() }, icon('close', 24)));
+  const tile = h('div', { class: 'hm-tile' }, door, asks);
 
-  // ---------------------------------------------------------------- the rooms this device knows
-  const list = h('div', { class: 'hm-rooms' }, known.map(({ code: room, name, home }) => {
-    const row = h('div', { class: `hm-room ${home ? 'home' : ''}` },
-      h('button', { type: 'button', onclick() { joinByTap(room); join(room); } }, name),
+  // Straight from the tap: only then a phone opens its keyboard.
+  function ask(isHome) {
+    put(whose, isHome ? name : 'Another room');
+    put(label, isHome ? 'Its code, once on this device' : 'Its code');
+    put(where, isHome ? `Ask somebody who has been in ${name}.` : 'Every device in that room shows it.');
+    invite?.close();
+    hide(door, true);
+    hide(asks, false);
+    code.focus();
+  }
+  function back() {
+    code.clear();
+    hide(asks, true);
+    hide(door, false);
+    door.firstChild.focus({ preventScroll: true });
+  }
+
+  // ---------------------------------------------------------------- the other rooms this device knows, for a day
+  const list = h('div', { class: 'hm-rooms' }, known.filter(r => r !== home).map(({ code: room, name }) => {
+    const row = h('div', { class: 'hm-room' },
+      h('button', { type: 'button', onclick: () => enterBy(room) }, name),
       h('button', {
         class: 'hm-forget', type: 'button', 'aria-label': `Forget ${name}`,
-        onclick() {
-          rooms.forget(room);
-          row.remove();
-          if (!list.childElementCount) { view.classList.remove('knows'); ask(); }
-        },
+        onclick() { rooms.forget(room); row.remove(); },
       }, icon('close', 22)));
     return row;
   }));
 
-  const line = text => [h('span', {}, text), ' '];
+  const open = h('button', { class: 'hm-go', type: 'button', onclick() { scene?.opened(); host(); } }, 'Open a room');
+  const near = () => scene?.near(open.matches(':hover, :focus-visible'));
+  for (const type of ['pointerenter', 'pointerleave', 'focus', 'blur']) open.addEventListener(type, near);
+  const type = h('button', { class: 'hm-go', type: 'button', onclick: () => ask(false) }, 'Type a code');
+
   const words = h('div', { class: 'hm-words' },
-    h('h1', {}, line('Every phone'), line('around you,'), line('one big'), h('span', {}, 'speaker.')),
-    list, h('div', { class: 'hm-ways' }, open, type, enter),
-    h('p', { class: 'hm-foot' }, 'Free, no app, no account.'));
-  const view = h('main', { class: `hm ${known.length ? 'knows' : ''}` },
-    h('p', { class: 'hm-mark', html: `${MARK}Unison` }), words);
+    h('h1', {}, h('span', {}, 'Every phone around you,'), ' ', h('span', {}, 'one big speaker.')),
+    h('div', { class: 'hm-doors' }, tile, list),
+    h('div', { class: 'hm-ways' }, open, type));
+  const view = h('main', { class: 'hm' }, h('p', { class: 'hm-mark', html: `${MARK}Unison` }), words, invite?.el);
   root.append(view);
+  const onkey = e => { if (e.key === 'Escape' && !asks.hidden) back(); };
+  view.addEventListener('keydown', onkey);
 
   // ---------------------------------------------------------------- the picture that fits this window
   const wide = matchMedia(WIDE);
@@ -110,7 +137,7 @@ export function mountHome(root, { host, join }) {
     if (gone || now !== wide.matches) return;
     const stage = h('div', { class: `hm-table ${now ? 'tw' : 'tp'}`, 'aria-hidden': 'true' });
     view.prepend(stage);
-    scene = make(stage, { words, join: enter, input: code.input, typing: yes => view.classList.toggle('typing', yes) });
+    scene = make(stage, { words, join: tile, input: code.input, typing: yes => view.classList.toggle('typing', yes) });
     if (length) scene.typed(length);
   }
   wide.addEventListener('change', lay);

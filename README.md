@@ -7,7 +7,7 @@ from somebody else; it stays in sync. No app, no account.
 
 **Open it:** <https://exif88.github.io/unison/>
 
-1. On one device: open a room. The others scan the code and tap *Join*.
+1. On one device: open a room. The others scan the code and tap *Join*. Whoever is in can bring in more: *Invite*.
 2. *Play something from here*, on whichever device: paste a link, or choose what this device can play.
 3. *Line up all speakers* once, on the device that opened the room, laid where you sit. Phones and Bluetooth speakers hide
    how late they are; the microphone hears it.

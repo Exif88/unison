@@ -13,12 +13,13 @@ const LONG = 26;          // letters; a longer title is set smaller
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /**
- * createNow({ session, sheet, mine, more }) → { el, draw(state, taken), tick(), strip(isLive) }
+ * createNow({ session, sheet, mine, more, invite }) → { el, draw(state, taken), tick(), strip(isLive) }
  *   sheet   from play-sheet.js      mine   from playing.js      taken   mine.note(state)
  *   more    further things for the one who plays, beside "Stop"; they show and hide themselves
+ *   invite  called by the button "Invite"; without it there is none (the page of the room shows its code all the time)
  * Where nobody holds the room together any more, the one thing to do is to carry on with it from here.
  */
-export function createNow({ session, sheet, mine, more = [] }) {
+export function createNow({ session, sheet, mine, more = [], invite }) {
   const keys = createKeys(session);
   const title = h('h1', { class: 'now-title' });
   const shape = deviceShape('phone');
@@ -26,6 +27,7 @@ export function createNow({ session, sheet, mine, more = [] }) {
   const tab = h('button', { class: 'now-go', type: 'button', onclick: () => sheet.tab() }, icon('tab', 26), 'Play a tab');
   const find = h('button', { class: 'now-find', type: 'button', onclick: () => sheet.search() }, icon('search', 24), 'Search a song');
   const carry = h('button', { class: 'now-go', type: 'button', hidden: true, onclick: () => session.carryOn() }, 'Carry on from here');
+  const bring = invite && h('button', { class: 'now-inv', type: 'button', 'aria-label': 'Invite', onclick: invite }, icon('invite', 22), h('span', {}, 'Invite'));
   // In a room that is always there: the services by name. Spotify is told in its own app where to play; from the others comes
   // a link, so "Paste" waits behind their app.
   const service = (id, act) => h('a', { class: 'now-app', href: SERVICES[id].app, target: '_blank', rel: 'noopener', onclick: act }, mark(id, 30), SERVICES[id].name);
@@ -45,7 +47,7 @@ export function createNow({ session, sheet, mine, more = [] }) {
     h('div', { class: 'now-words', 'aria-live': 'polite' }, title, h('p', { class: 'now-from' }, shape, from)),
     keys.el,
     apps, how,
-    h('div', { class: 'now-do' }, tab, find, carry),
+    h('div', { class: 'now-do' }, tab, find, carry, bring),
     h('div', { class: 'now-quiet' }, again, stop, whole, more, other, files, radio),
     canvas);
 
@@ -95,6 +97,7 @@ export function createNow({ session, sheet, mine, more = [] }) {
     hide(tab, orphan || !canTab);
     hide(find, orphan || canTab);
     hide(carry, !orphan);
+    if (bring) hide(bring, orphan);
     hide(stop, !source);
     hide(again, !taken || orphan);
     hide(whole, !isPreview || !canTab);

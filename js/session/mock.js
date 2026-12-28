@@ -122,7 +122,8 @@
 // WHO IS ALWAYS THERE. A computer that nobody looks at opens the page with ?host&home. Its room is kept in localStorage (not in the
 // tab), so the code, the places and the name are the same after every restart. localStorage['unison.room'] = '"……"' before the page is
 // opened gives it a code (one that stands nowhere in here: whoever knows it can come in), setName('Home') its name. Every device remembers the rooms it was in, on that device only
-// (js/session/rooms.js): the ones with `home` for good, others for a day, three at most.
+// (js/session/rooms.js): the ones with `home` for good, others for a day, three at most. Its NAME stands in config.js (HOME) and on the
+// start page of every device; the code never does.
 import { COLORS } from '../config.js';
 import { roleForPosition } from '../audio/mix.js';
 

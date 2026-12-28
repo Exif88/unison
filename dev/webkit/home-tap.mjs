@@ -20,7 +20,7 @@ for (let i = 1; i <= times; i++) {
   await p.before((c, at) => localStorage.setItem('unison.rooms', JSON.stringify([{ code: c, name: 'Home', home: true, at }])), code, Date.now());
   await p.goto('https://exif88.github.io/unison/?lab');
   await sleep(3500);
-  await p.tapAt(120, 678); // the middle of "Home"
+  await p.tapAt(120, 640); // the middle of "Home"
   await sleep(6000);       // nothing is asked meanwhile: it would count as a tap, too
   const s = await p.evaluate(() => (window.unison?.engine ? { phase: unison.state.phase, ctx: unison.engine.ctx.state, peak: +unison.levels().peak.toFixed(3), from: unison.state.playing?.name } : { screen: document.body.innerText.replace(/\s+/g, ' ').slice(0, 200) }));
   const ok = s.phase === 'playing' && s.ctx === 'running' && s.peak > 0.001;

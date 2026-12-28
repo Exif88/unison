@@ -292,8 +292,12 @@ music (all in unison, so you see the sync), and the same colour marks it in the 
 - The start page is one picture of the whole idea: devices on a dark table, lit only by their own screens, which show what
   the app shows while it plays. They start out of step, find each other, and a ring of light runs through all of them.
   Each letter of a code puts one device on. Everything is drawn in the page (`js/ui/table-wide.js`, `js/ui/table-phone.js`,
-  `css/table.css`), there are no pictures to load. It is there on every device; a room somebody was in before stands
-  where the sentence stands otherwise.
+  `css/table.css`), there are no pictures to load.
+- Home, the room that is always there, stands large on the start page of every device. The page is public and the name lets
+  nobody in: the first tap asks for the code, which stands nowhere in public, and the device keeps it. From then on one tap is
+  enough, and "Invite" on the same tile brings others in, also when nobody is in the room.
+- Every device in a room can invite (`js/ui/invite.js`): the QR code, the letters, the link. Only the page of the computer that
+  opened a room shows them all the time.
 - Host view is made for a wide laptop screen: use the width, side by side, one screen without scrolling. It folds down.
 - Satellite view is made for a phone in one hand: one thing on the screen, big targets.
 - Rows of devices sit in one shared column grid: the same field at the same place in every row, numbers right-aligned

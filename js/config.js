@@ -42,6 +42,14 @@ export const ICE_SERVERS = [
   { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
 ];
 
+// The room that is always there (home/). Its name stands on the start page of every device, for everybody to see; that lets nobody
+// in. Its code does, so it never stands in here or anywhere else in public: a device asks for it once and remembers it.
+export const HOME = 'Home';
+
+// The address that opens a room.
+export const linkFor = code =>
+  `${location.origin}${location.pathname.replace(/index\.html$/, '')}${OWN_RELAY ? '?relay=' + encodeURIComponent(OWN_RELAY) : ''}#${code}`;
+
 // One per device, in the order they attach. The host keeps the first one.
 export const COLORS = [
   { id: 'chalk', hex: '#E9E6DF' },

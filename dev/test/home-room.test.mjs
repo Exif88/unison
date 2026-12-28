@@ -59,17 +59,31 @@ test('the room keeps its code, says what it offers and what plays, and is found 
   // Another day: the start page knows it.
   await phone.goto('about:blank');
   await phone.goto(`${l.url}/index.html?${q()}`);
-  await phone.waitForSelector('.hm-room');
-  assert.match(await phone.$eval('.hm-room', e => e.innerText), /^Home/);
-  await phone.tap('.hm-room button');
+  await phone.waitForSelector('.hm-invite');
+  await phone.tap('.hm-home');
   await until(phone, "window.unison?.state.phase === 'quiet'", 30_000);
   assert.equal(await phone.evaluate(() => location.hash), '#K7MX2P');
+
+  // A device that was never in there: Home is there as well, asks for the code once, and is in.
+  const other = await l.browser.createBrowserContext(), guest = l.watch(await other.newPage());
+  await guest.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await guest.goto(`${l.url}/index.html?${q()}`);
+  await guest.waitForSelector('.hm-once');
+  await guest.tap('.hm-home');
+  await guest.keyboard.type('k7mx2p');
+  await guest.waitForSelector('.sat-go');
+  await guest.tap('.sat-go');
+  await until(guest, "window.unison?.state.phase === 'quiet'", 30_000);
+  await guest.goto('about:blank');
+  await guest.goto(`${l.url}/index.html?${q()}`);
+  await guest.waitForSelector('.hm-invite');
+  await other.close();
 
   // And when nobody is there, it says so in one line.
   await host.close();
   await phone.goto('about:blank');
   await phone.goto(`${l.url}/index.html?${q()}`);
-  await phone.waitForSelector('.hm-room');
-  await phone.tap('.hm-room button');
+  await phone.waitForSelector('.hm-invite');
+  await phone.tap('.hm-home');
   await until(phone, "document.querySelector('.sat-words h1')?.textContent === 'Home does not answer right now'", 30_000);
 });

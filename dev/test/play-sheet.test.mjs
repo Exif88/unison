@@ -104,7 +104,7 @@ test('a computer: one click, and the browser asks which tab', async () => {
 test('a phone: a field, the songs while typing, one tap', async () => {
   await phone('quiet');
   const words = await page.evaluate(() => [...document.querySelectorAll('.now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim()));
-  assert.deepEqual(words, ['Search a song', 'Own files', 'Radio']);
+  assert.deepEqual(words, ['Search a song', 'Invite', 'Own files', 'Radio']);
   await page.evaluate(() => window.unison.mockSet({ devices: window.unison.state.devices.map(d => (d.stage === 'closed' ? { ...d, stage: 'open' } : d)) }));
   await page.tap('.now-find');
   assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.ps-field input')), true, 'the keyboard is up at once');
@@ -376,7 +376,7 @@ test('at home: three services by name, the search below, everything else behind 
   await page.evaluate(() => window.unison.mockHome());
   await frames();
   const seen = () => page.evaluate(() => [...document.querySelectorAll('.now a, .now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim()));
-  assert.deepEqual(await seen(), ['Spotify', 'SoundCloud', 'YouTube', 'Search a song', 'More']);
+  assert.deepEqual(await seen(), ['Spotify', 'SoundCloud', 'YouTube', 'Search a song', 'Invite', 'More']);
   assert.equal(await text('.now-how'), 'In Spotify, pick “Web Player (Chrome)”.');
   assert.deepEqual(await page.$$eval('.now-app', all => all.map(a => a.href)), ['https://open.spotify.com/search', 'https://soundcloud.com/search', 'https://www.youtube.com/']);
   const sizes = await page.$$eval('.now-app', all => all.map(a => Math.round(a.getBoundingClientRect().width)));

@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { lab } from '../lab.mjs';
+import { readQr } from './read-qr.mjs';
 
 let l, page;
 const open = async (phase = 'ready') => {
@@ -169,6 +170,35 @@ test('the slab stays in reach: with the controls open, after a long time, and in
   await page.evaluate(() => localStorage.clear());
   await page.$eval('.sat', e => { e.dataset.dim = ''; });
   assert.equal(await go(), true, 'dimmed is not gone');
+});
+
+test('every device in the room can invite: the code to scan, the letters, the link', async () => {
+  const { identifier } = await page.evaluateOnNewDocument(() => { navigator.share = async what => { window.sent = what; }; Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 }); }); // as an iPhone has it
+  await open('playing');
+  await page.removeScriptToEvaluateOnNewDocument(identifier);
+  await page.tap('.now-inv');
+  await page.waitForSelector('.inv-qr svg');
+  await sleep(500);
+  assert.equal(await text('.inv h2'), 'Invite');
+  assert.equal(await page.$eval('.inv-code', e => [...e.querySelectorAll('[aria-hidden]')].map(s => s.textContent).join('')), 'K7MX2P');
+  assert.equal(readQr(await page.screenshot({ type: 'png' })), `${l.url}/#K7MX2P`);
+  assert.equal(await text('.inv-give'), 'Send the link');
+  await page.tap('.inv-give');
+  assert.deepEqual(await page.evaluate(() => window.sent), { title: 'Unison', url: `${l.url}/#K7MX2P` });
+  await page.touchscreen.tap(30, 30);
+  await sleep(400);
+  assert.equal(await visible('.inv'), false, 'a tap beside it closes it');
+  assert.equal(await page.$eval('.sat-sheet', e => e.classList.contains('open')), false, 'and opens nothing else');
+  // In the room that is always there it says which one it is.
+  await page.evaluate(() => window.unison.mockHome());
+  await sleep(200);
+  await page.tap('.now-inv');
+  assert.match(await text('.inv h2'), /^Invite to /);
+  await page.tap('.inv-shut');
+  await open('playing'); // nobody holds the room any more: nothing to invite to until somebody carries on
+  await page.evaluate(() => window.unison.mockOrphan());
+  await sleep(200);
+  assert.equal(await visible('.now-inv'), false);
 });
 
 test('leaves the page as it was', async () => {

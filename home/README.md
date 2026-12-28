@@ -43,5 +43,7 @@ restart.
 ## Know this
 
 - Whoever has the link hears what you play. Give it to people you know.
+- The start page shows the name of this room to everybody (`HOME` in `js/config.js`), the code to nobody. The first device gets
+  in with the link; from then on every device that has been in there can *Invite* others, also from the start page.
 - The services' terms are written for one listener at a time. Among a few friends, at your own risk; not for the public.
 - That Chrome does not update itself. Repeat the first step now and then.
