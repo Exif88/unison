@@ -31,7 +31,8 @@
 //             stage: 'none' (it could not) | 'closed' | 'open'
 //   hub       boolean: this device holds the room together (always true on the host session)
 //   home      boolean: whoever holds the room is always there, its code stays for good (see WHO IS ALWAYS THERE)
-//   offers    null | { spotify: 'Web Player (Chrome)' }   what the device that holds the room plays when somebody starts it in the
+//   offers    null | { spotify: 'Web Player (Chrome)', search: '…' }   search: it finds songs on the services named there, see askHome.
+//             spotify: what the device that holds the room plays when somebody starts it in the
 //             service's own app: name of the service → name of that device over there
 //   finds     boolean: some device in the room has a key to search YouTube (finding.js), so nearly every song can be found
 //   lineup    null | { step: 'listening'|'moving'|'checking'|'done'|'failed', done, total, spreadMs, beforeMs, why }
@@ -49,6 +50,7 @@
 //             open stage (the one that plays already, else the hub, else the first). None open: a computer that could plays it
 //             itself, the click counts for that; from a phone it asks a computer (same order); none there: 'nobody'
 //   findVideo(song) → Promise of video ids   // for js/find/find.js: asks that device. song = { title, artist, ms }
+//   askHome(text) → Promise of { spotify, soundcloud, youtube }: lists of songs. Only where offers.search is set (js/session/asking.js)
 //   openStage()                              // from a click: opens the stage without a link, to be ready for what comes
 //   transport('play'|'pause'|'next'|'prev'|'seek', ms?)      // reaches whoever plays; nothing happens without controls
 //   setName(name)         dismissError()
@@ -85,6 +87,8 @@
 //                         fewer than two devices that can be heard
 //   newRoom()
 //   setOffers(offers)                        // see offers. null = nothing. Everybody in the room learns it at once
+//   setDesk(fn)   deskSays(answer)           // whoever looks after this page from outside finds songs and starts them (js/session/asking.js)
+//   setControls({ paused, position, duration } | null)     // buttons for the tab it plays; pressing one tells the desk
 //   setTitle(text)                           // for the source this device plays now: what a tab plays only somebody who sees into
 //                                            // it can know. '' = as before. A new source begins without it
 //
@@ -351,7 +355,12 @@ export function mockSatSession({ room = 'K7MX2P', phase = 'ready', kind = 'phone
     // Only here: the room of a device that is always there.
     mockHome({ playing = null } = {}) {
       const devices = s.state.devices.map((d, i) => (i === 1 ? { ...d, name: 'Home', kind: 'desktop', stage: 'open' } : d));
-      s.set({ home: true, offers: { spotify: 'Web Player (Chrome)' }, hostName: 'Home', devices, phase: playing ? 'playing' : 'quiet', inSync: !!playing, playing: playing && { ...tabOf(devices[1]), title: playing } });
+      s.set({ home: true, offers: { spotify: 'Web Player (Chrome)', search: 'Spotify, SoundCloud, YouTube' }, hostName: 'Home', devices, phase: playing ? 'playing' : 'quiet', inSync: !!playing, playing: playing && { ...tabOf(devices[1]), title: playing } });
+    },
+    async askHome(text) {
+      await wait(300);
+      const { combineDemo } = await import('../../dev/lab/home-songs.js');
+      return combineDemo(text);
     },
     mockOrphan() {
       s.set({ phase: 'lost', orphan: !s.state.home, silent: true, inSync: false, source: null, playing: null, wish: null, devices: s.state.devices.map(d => d.self ? d : { ...d, state: 'away' }) });

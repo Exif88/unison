@@ -76,7 +76,9 @@
 .now[data-who=none] .now-app:hover { --hole: #fff; background: #fff; }
 .now-how { margin: -5px 0 -2px; font-size: 16px; font-weight: 520; line-height: 1.3; }
 /* The search is one way among others there, and silence needs one line only: but the slab keeps its height. */
-.home .now-words { display: grid; align-content: center; min-height: 54px; }
+.home .now-words { display: grid; align-content: center; min-height: 68px; }
+/* Spotify's names are long: two lines, never cut, and the slab keeps its height. */
+.home .now-title.long, .one .now-title.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 19px; line-height: 1.12; text-wrap: balance; }
 .home[data-who=none] .now-from { display: none; }
 .home .now-find { min-height: 54px; background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; font-size: 18px; }
 
@@ -114,6 +116,28 @@
   .home .now-app { grid-auto-flow: column; justify-content: center; align-items: center; gap: 12px; min-height: 76px; font-size: 21px; }
   .home .now-how { grid-area: 3 / 1 / 4 / 3; align-self: center; margin: 0; }
   .home .now-quiet { grid-row: 3; }
+}
+/* A computer in Home: what plays, one field for everything, and the rest as words. */
+@media (min-width: 641px) {
+  .now.one { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 18px; padding-block: 18px max(18px, env(safe-area-inset-bottom)); }
+  .one .now-words, .one .keys { grid-row: 1; }
+  .one .now-do { grid-area: 2 / 1; min-width: 0; }
+  .one .now-quiet { grid-area: 2 / 2; min-width: 0; margin-right: -10px; }
+  .one .now-title.long { font-size: 24px; }
+  .one .now-find { min-height: 64px; padding: 0 24px; border-radius: 20px; font-size: 20px; }
+  .one[data-who=none] .now-find { background: var(--text); color: #0E0F11; }
+  .one[data-who=none] .now-find:hover { background: #fff; }
+  .now-bring { display: inline-flex; align-items: center; gap: 8px; }
+}
+@media (min-width: 1280px) {
+  .now.one { grid-template-columns: minmax(0, 1fr) auto minmax(360px, 34vw) auto; gap: 0 clamp(14px, 1.4vw, 28px); min-height: 112px; }
+  .one .now-words { grid-area: 1 / 1; }
+  .one .keys { grid-area: 1 / 2; }
+  .one .now-do { grid-area: 1 / 3; }
+  .one .now-quiet { grid-area: 1 / 4; }
+  .one .now-find { min-height: 72px; border-radius: 22px; font-size: clamp(20px, 1.6vw, 26px); }
+  .now.one .keys-bar { width: clamp(90px, 11vw, 260px); gap: 8px; }
+  .one .now-title.long { font-size: clamp(20px, 1.7vw, 32px); }
 }
 /* A phone on its side: two rows, so the name above them can still be read. */
 @media (min-width: 641px) and (max-height: 520px) {
@@ -201,6 +225,24 @@ a.ps-other { display: grid; place-items: center; color: inherit; text-decoration
 .ps-name span { font-size: 16px; line-height: 1.3; }
 .ps-songs .num { font-size: 16px; text-align: right; }
 .ps-mark { --hole: var(--device); opacity: .8; }
+/* The same song from several services: each sign is a button of its own, beside the song. */
+.ps-songs li { position: relative; }
+.ps-songs .several > button { grid-template-columns: 56px minmax(0, 1fr) 40px; }
+.ps-songs .several .ps-name { padding-right: var(--from); }
+.ps-songs .several { --from: 96px; }
+.ps-songs .several:has(.ps-from > :nth-child(3)) { --from: 138px; }
+@media (max-width: 640px) {
+  .ps-name b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 18px; line-height: 1.15; }
+  .ps-songs .several > button { grid-template-columns: 56px minmax(0, 1fr); }
+  .ps-songs .several .num { display: none; }
+  .ps-songs .several { --from: 72px; }
+  .ps-songs .several:has(.ps-from > :nth-child(3)) { --from: 108px; }
+  .ps-songs .several .ps-from { right: 4px; }
+  .ps-songs .several .ps-from button { width: 36px; }
+}
+.ps-from { position: absolute; right: 58px; top: 0; bottom: 0; display: flex; align-items: center; }
+.ps-songs .ps-from button { --hole: var(--device); display: grid; place-items: center; grid-template-columns: auto; width: 42px; min-height: 48px; padding: 0; border-radius: 12px; opacity: .8; }
+.ps-songs .ps-from button:hover { opacity: 1; }
 .ps-nothing { position: absolute; left: 0; right: 0; top: 14px; font-size: 19px; font-weight: 560; }
 /* What was found stays while the next question is on its way; only a thin line runs. */
 .ps-search::before { content: ''; position: absolute; z-index: 1; left: 0; top: -9px; width: 34%; height: 3px; border-radius: 2px; background: var(--ink); opacity: 0; }
@@ -249,6 +291,9 @@ a.ps-other { display: grid; place-items: center; color: inherit; text-decoration
   .ps h2 { font-size: 36px; }
   .ps[data-face=search] { height: min(calc(100dvh - 40px), 760px); padding-bottom: 0; }
   .ps-sheet:has([data-face=search]) { align-items: center; }
+  /* Above the field one pressed, and as wide as it can be there. */
+  .ps-sheet.wide:has([data-face=search]) { align-items: end; justify-items: end; padding: 0 20px calc(var(--dock, 0px) + 14px); }
+  .wide .ps[data-face=search] { width: min(860px, 100%); height: min(calc(100dvh - var(--dock, 0px) - 40px), 620px); }
   .ps-songs { margin: 0 -20px; }
   .ps-ways button { grid-template-columns: 50px auto minmax(0, 1fr); column-gap: 0; }
   .ps-ways .ico { grid-row: auto; }

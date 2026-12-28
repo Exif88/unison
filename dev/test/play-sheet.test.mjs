@@ -397,6 +397,27 @@ test('at home: three services by name, the search below, everything else behind 
   assert.deepEqual((await seen()).slice(0, 2), ['SoundCloud', 'YouTube'], 'only what it offers');
 });
 
+test('a computer in Home: one field finds everything, and a sign says where from', async () => {
+  await computer('&devices=1');
+  await page.goto('about:blank');
+  await page.setViewport({ width: 1440, height: 800 });
+  await page.goto(`${l.url}/index.html?mock&phase=playing#K7MX2P`);
+  await page.waitForFunction(() => window.unison && document.querySelector('.now'));
+  await page.evaluate(() => { unison.mockSet({ kind: 'laptop', can: { tab: true, tabMute: true, mic: true, stage: true } }); unison.mockHome(); });
+  await frames();
+  const seen = () => page.evaluate(() => [...document.querySelectorAll('.now a, .now button')].filter(b => b.checkVisibility()).map(b => b.innerText.trim() || b.ariaLabel));
+  assert.deepEqual(await seen(), ['Song or artist, or paste a link', 'Play a tab', 'Invite', 'More']);
+  assert.deepEqual([await text('.now-title'), await text('.now-from')], ['Nothing is playing', 'Pick a song. Everybody hears it.']);
+  await page.evaluate(() => unison.mockTakeover(unison.state.devices[1].id, { title: 'Golden Brown, The Stranglers', kind: 'tab', controls: { paused: true, position: 9000, duration: 206000, index: 0, count: 2 } }));
+  await frames();
+  assert.deepEqual(await seen(), ['Play', 'Previous', 'Next', 'Song or artist, or paste a link', 'Play a tab', 'Invite', 'More'].sort((a, b) => (a === 'Previous' ? -1 : 0)));
+  assert.match(await text('.now-from'), /^Paused, from Home$/);
+  await page.click('.now-find');
+  await frames();
+  const [sheet, slab] = await page.evaluate(() => ['.ps', '.now'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { right: r.right, bottom: r.bottom, top: r.top }; }));
+  assert.ok(sheet.bottom <= slab.top, 'it stands above the bar, and what plays stays in sight');
+});
+
 test('to SoundCloud and back: "Paste" is all there is, and one tap plays it', async () => {
   await phone('quiet');
   await page.evaluate(() => window.unison.mockHome());

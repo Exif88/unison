@@ -1,7 +1,8 @@
 // The search without the internet: the services are played by a small table.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fits, isSame, merge, pickVideos, plain } from '../../js/find/match.js';
+import { combine, fits, isSame, merge, pickVideos, plain } from '../../js/find/match.js';
+import { clean, createAsking, createBudget, spotifyPath } from '../../js/session/asking.js';
 
 // ---- the world outside -------------------------------------------------------------------------------------------
 
@@ -187,7 +188,8 @@ test('YouTube is asked for a song that is wanted, once', async () => {
 test('one refuses, the next one plays', async () => {
   reset();
   const { session, finder } = start({ plays: link => (/audius|firstvideo1/.test(link) ? 'link-failed' : 'playing') });
-  const result = await finder.play(song({ links: { audius: 'https://api.audius.co/x', youtube: ['refusedvid1', 'firstvideo1', 'secondvid01'] } }), world.refused.add('refusedvid1'));
+  world.refused.add('refusedvid1');
+  const result = await finder.play(song({ links: { audius: 'https://api.audius.co/x', youtube: ['refusedvid1', 'firstvideo1', 'secondvid01'] } }));
   assert.equal(result.link, yt('secondvid01'));
   assert.deepEqual(session.log, ['link https://api.audius.co/x', 'dismiss', `wish ${yt('firstvideo1')} Heart of Gold, Neil Young`, `wish ${yt('secondvid01')} Heart of Gold, Neil Young`]);
 });
@@ -297,4 +299,71 @@ test('the key is on another computer; it leaves in the middle of a question', as
   hub.holds('ben', false);
   await assert.rejects(open, { code: 'not-heard' });
   hub.close();
+});
+
+// ---- a room whose keeper searches Spotify, SoundCloud and YouTube -------------------------------------------------------
+
+const S = (id, title, artist, s = 0) => ({ id, title, artist, ms: s * 1000, cover: '' });
+const [A, B] = ['5GpfyJrKHJI36jDKtQiyGN', '612bl0KHzyyxEhPzuMqM6e'], SC = 'https://soundcloud.com/the-stranglers/golden-brown';
+const FOUND = {
+  spotify: [S(A, 'Golden Brown', 'The Stranglers', 206), S(B, 'Golden Brown - Slowed Down Version', 'The Stranglers', 248), S('2AX5E86cn9n2dgioZEjirI', 'Golden Brown', 'The Stranglers', 206)],
+  soundcloud: [S('https://soundcloud.com/x/golden-brown-edit', 'Golden Brown (Somebody Edit)', 'The Stranglers'), S(SC, 'Golden Brown', 'The Stranglers')],
+  youtube: [S('7KIHvuMl4Kk', 'The Stranglers - Golden Brown', 'stranglersofficial', 207), S('GmxkNB-QihI', 'Golden Brown - The Stranglers (slowed + reverb)', 'etherealnightcore', 259), S('ji1TIBybjp4', 'The Stranglers - Golden Brown (Official Lyric Video)', 'Classic Rockers', 211)],
+};
+
+test('three lists become one: a song once, with every place it is to be had', () => {
+  const all = combine(FOUND, 'golden brown');
+  assert.equal(all[0].title, 'Golden Brown');
+  assert.deepEqual(all[0].links, { spotify: A, soundcloud: SC, youtube: ['7KIHvuMl4Kk', 'ji1TIBybjp4'] });
+  assert.deepEqual(all[0].sources, ['spotify', 'soundcloud', 'youtube']);
+  assert.equal(all.filter(s => s.title === 'Golden Brown').length, 1);
+  assert.ok(all.some(s => /Edit/.test(s.title) && s.sources.join() === 'soundcloud'), 'another version is another song');
+  // Spotify has nothing with these words: what the others have comes first.
+  const only = combine({ spotify: [S(A, 'Golden Brown', 'The Stranglers', 206)], soundcloud: [S('https://soundcloud.com/forss/flickermood', 'Flickermood', 'Forss')], youtube: [S('1idKkQnE_rY', 'Flickermood', 'Forss - Topic', 214)] }, 'flickermood');
+  assert.deepEqual([only[0].title, only[0].artist, only[0].sources.join()], ['Flickermood', 'Forss', 'soundcloud,youtube']);
+  // A slip of the pen: Spotify understands it, so it is shown.
+  assert.equal(combine({ spotify: [S(A, 'Blinding Lights', 'The Weeknd', 200)] }, 'blindig lihgts')[0].title, 'Blinding Lights');
+});
+
+test('Home finds it, and it plays from the first place that has it, or from the one that was pressed', async () => {
+  reset();
+  const { finder, session } = (() => { const session = room({ plays: link => (/spotify/.test(link) && session.busy ? 'link-failed' : 'playing') }); return { session, finder: createFinder({ session }) }; })();
+  session.set({ offers: { search: 'Spotify, SoundCloud, YouTube' } });
+  const words = [];
+  session.askHome = async text => { words.push(text); return FOUND; };
+  const [song] = await finder.search('golden brown');
+  assert.deepEqual([song.title, song.sources.join(), song.alone], ['Golden Brown', 'spotify,soundcloud,youtube', false]);
+  await finder.search('golden brown');
+  assert.deepEqual(words, ['golden brown'], 'asked once');
+  assert.equal(asked.wikidata.length, 0, 'nobody else is asked');
+  assert.deepEqual(await finder.play(song), { source: 'spotify', link: `https://open.spotify.com/track/${A}` });
+  assert.deepEqual(await finder.play(song, 'soundcloud'), { source: 'soundcloud', link: SC });
+  assert.equal((await finder.play(song, 'youtube')).link, 'https://www.youtube.com/watch?v=7KIHvuMl4Kk');
+  session.busy = true;
+  assert.equal((await finder.play(song)).source, 'soundcloud', 'Spotify does not start: the next one');
+  // It does not answer: the search every room has.
+  session.askHome = async () => { throw Object.assign(new Error('no'), { code: 'not-heard' }); };
+  world.wikidata = () => [wd('Q1', 'Queen of Hearts', 'Somebody', 'aaaaaaaaaaa')];
+  assert.equal((await finder.search('queen of hearts'))[0].title, 'Queen of Hearts');
+});
+
+test('what comes from another device is looked at before it is shown', async () => {
+  const found = clean({ spotify: [S('no', 'x', 'y'), { ...S(A, ' Golden\n Brown ', 'The Stranglers', 206), cover: 'javascript:alert(1)' }], soundcloud: [S('https://evil.example/a/b', 'x', 'y'), S(SC, 'Golden Brown', 7)], youtube: 'nonsense' });
+  assert.deepEqual(found, { spotify: [S(A, 'Golden Brown', 'The Stranglers', 206)], soundcloud: [S(SC, 'Golden Brown', '')], youtube: [] });
+  const sent = [], asking = createAsking(m => sent.push(m));
+  const one = asking.ask({ search: 'a' }), two = asking.ask({ play: 'track/x' }), late = asking.ask({ search: 'b' }, 20), closed = asking.ask({ search: 'c' });
+  asking.answered({ n: 2, code: 'link-failed' });
+  asking.answered({ n: 1, found: FOUND });
+  asking.answered({ n: 77, found: FOUND });
+  assert.equal((await one).spotify.length, 3);
+  await assert.rejects(two, { code: 'link-failed' });
+  await assert.rejects(late, { code: 'not-heard' });
+  asking.close();
+  await assert.rejects(closed, { code: 'not-heard' });
+  const may = createBudget({ burst: 3, everyMs: 1e6 });
+  assert.deepEqual([1, 2, 3, 4].map(() => may('mia')), [true, true, true, false]);
+  assert.equal(may('jonas'), true, 'only the one that asks without end');
+  assert.equal(spotifyPath(`https://open.spotify.com/intl-de/track/${A}?si=1`), `track/${A}`);
+  assert.equal(spotifyPath(`spotify:playlist:${A}`), `playlist/${A}`);
+  assert.equal(spotifyPath(`https://open.spotify.com.evil.example/track/${A}`), '');
 });

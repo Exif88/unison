@@ -81,18 +81,21 @@ export function createPlaySheet({ session, mine, redraw }) {
   function songRow(song) {
     const { title, artist, cover, ms, sources = [] } = song;
     const picture = h('span', { class: 'ps-cover' }, icon('file', 26), cover && h('img', { src: cover, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }));
-    return h('li', {}, h('button', { type: 'button', onclick: () => tapped(song) }, picture,
+    // The song itself plays from the first of them. Whoever wants it from another one presses its sign.
+    const from = sources.filter(s => SERVICES[s]), several = from.length > 1;
+    return h('li', { class: several ? 'several' : null }, h('button', { type: 'button', onclick: () => tapped(song) }, picture,
       h('span', { class: 'ps-name' }, h('b', {}, title), h('span', {}, artist)),
-      h('span', { class: 'ps-mark', ...(SERVICES[sources[0]] && { role: 'img', 'aria-label': `from ${SERVICES[sources[0]].name}` }) }, mark(sources[0], 20)), h('span', { class: 'num' }, ms ? clockTime(ms) : '')));
+      several ? null : h('span', { class: 'ps-mark', ...(from[0] && { role: 'img', 'aria-label': `from ${SERVICES[from[0]].name}` }) }, mark(from[0], 20)), h('span', { class: 'num' }, ms ? clockTime(ms) : '')),
+    several && h('span', { class: 'ps-from' }, from.map(s => h('button', { type: 'button', 'aria-label': `${title} from ${SERVICES[s].name}`, 'data-tip': `From ${SERVICES[s].name}`, onclick: () => tapped(song, s) }, mark(s, 22)))));
   }
 
-  function tapped(song) {
+  function tapped(song, from = '') {
     const { link } = song;
     if (song.no) { fail({ code: song.no }); return; }
     if (link?.needs === 'tab') { if (canTab()) tab(); else fail({ code: 'only-there' }); return; }
     if (link?.needs === 'any') { run(() => mine.choose('link', { link: link.url, title: song.title }), song); return; }
     if (!song.alone && !state.can.stage && !computerFor(state)) { fail({ code: 'nobody' }); return; }
-    run(() => (link ? mine.wish(link.url, song.title) : mine.song(async () => (await finder()).play(song))), song);
+    run(() => (link ? mine.wish(link.url, song.title) : mine.song(async () => (await finder()).play(song, from))), song);
   }
 
   const canTab = () => state.can.tab && state.can.tabMute;
@@ -252,7 +255,11 @@ export function createPlaySheet({ session, mine, redraw }) {
     if (el.open) el.close();
   }
   // The keyboard comes up only while the tap is still being handled. What was found the last time is still there.
-  function search() { show('search'); open(); field.focus(); field.select(); finder().catch(() => {}); }
+  function search() {
+    field.placeholder = state.offers?.search ? 'Song or artist, or paste a link' : 'Search a song';
+    el.classList.toggle('wide', !!state.offers?.search && canTab()); // it stands above the field it belongs to (now.js)
+    show('search'); open(); field.focus(); field.select(); finder().catch(() => {});
+  }
   function more() { show('ways'); open(); }
   function radio() { show('radio'); open(); }
 

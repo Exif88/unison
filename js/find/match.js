@@ -1,6 +1,6 @@
 // Which entries are the same song, which fit what somebody typed, and which video is the song itself.
 //
-//   song: { title, artist, cover, ms, links: { audius, youtube }, sources: ['audius', 'youtube'], … }
+//   song: { title, artist, cover, ms, links: { audius, youtube, spotify, soundcloud }, sources: ['audius', 'youtube'], … }
 
 // Best first: Audius plays on any device, YouTube needs a computer with its player window.
 export const ORDER = ['audius', 'youtube'];
@@ -47,6 +47,48 @@ function rank({ title, artist }, text) {
   if (t === typed || whole === typed || turned === typed) return 0;
   if (whole.startsWith(typed) || turned.startsWith(typed)) return 4;
   return fits({ title, artist }, text) ? 8 : 30;
+}
+
+// ---- what Home found (session/asking.js): three lists, one for each service, become one -------------------------------------
+
+export const HOME_ORDER = ['spotify', 'soundcloud', 'youtube'];
+const VARIANT = /\b(cover|karaoke|live|remix|edit|flip|bootleg|sped up|slowed|reverb|nightcore|8d|instrumental|mashup|acoustic|loop|tribute|type beat|rework|mix|set)\b/g;
+const close = (a, b) => !a || !b || Math.abs(a - b) < Math.max(9000, a * .06);
+
+// "The Stranglers - Golden Brown (Official Video)" by "stranglersofficial" → who and what
+function split({ title, artist }) {
+  const m = /^(.{2,80}?)\s+[-–—]\s+(.{2,})$/.exec(title.replace(EXTRA, ' ').trim());
+  return m ? { artist: m[1].trim(), title: m[2].trim() } : { title: title.replace(EXTRA, ' ').replace(/\s+/g, ' ').trim() || title, artist: artist.replace(/ - Topic$/, '') };
+}
+// Is this entry of another service that song? Its words and whoever plays it have to be in there, and no other version of it.
+function carries(song, other) {
+  const all = ` ${plain(`${other.title} ${other.artist}`)} `, tight = all.replace(/ /g, ''), wanted = plain(song.title);
+  if (!words(bare(song.title)).every(w => all.includes(` ${w} `))) return false;
+  if (!names(song.artist).some(a => tight.includes(a.replace(/ /g, '')))) return false;
+  return ![...all.matchAll(VARIANT)].some(([v]) => !wanted.includes(v)) && close(song.ms, other.ms);
+}
+
+export function combine({ spotify = [], soundcloud = [], youtube = [] }, text) {
+  const all = [];
+  for (const { id, ...song } of spotify) if (!all.some(s => isSame(s, song))) all.push({ ...song, links: { spotify: id } });
+  const rest = [];
+  for (const [service, list] of [['soundcloud', soundcloud], ['youtube', youtube]]) {
+    for (const { id, ...entry } of list) {
+      const song = all.find(s => carries(s, entry));
+      if (song) {
+        if (service === 'youtube') (song.links.youtube ||= []).push(id); else song.links.soundcloud ||= id;
+        song.cover ||= entry.cover;
+        continue;
+      }
+      const own = { ...entry, ...split(entry) }, link = service === 'youtube' ? [id] : id;
+      const known = rest.find(s => isSame(s, own));
+      if (known) { known.links[service] ||= link; known.ms ||= own.ms; known.cover ||= own.cover; } else rest.push({ ...own, links: { [service]: link } });
+    }
+  }
+  // Spotify's list is the best one. What only the others have follows, and comes first where Spotify has nothing with these words.
+  const right = all.filter(s => fits(s, text)), others = rest.filter(s => fits(s, text));
+  const order = [...right, ...(right.length ? others.slice(0, 5) : others), ...all.filter(s => !right.includes(s)), ...(right.length || others.length ? [] : rest)];
+  return order.map(s => ({ ...s, sources: HOME_ORDER.filter(k => s.links[k] !== undefined) }));
 }
 
 // ---- the right video -----------------------------------------------------------------------------------------------

@@ -6,7 +6,9 @@
 //        alone     true: any device plays it by itself. Else a computer with its player window has to be in the room
 //        Call it while somebody types: it waits for a moment of rest, and remembers. A search that was overtaken by a newer
 //        one rejects with an AbortError. 'search-failed' = nobody answered.
-//   await finder.play(result) → { source, link }     call it straight from the tap. Goes on to the next video or source by
+//        In a room whose keeper can search (state.offers.search, session/asking.js) it finds everything on Spotify, SoundCloud and
+//        YouTube, and sources are 'spotify' | 'soundcloud' | 'youtube'
+//   await finder.play(result, source?) → { source, link }     call it straight from the tap. source = only from there. Goes on to the next video or source by
 //        itself when one does not play. Rejects with a code: 'replaced' (another song was tapped), 'song-nowhere', or what
 //        the session says ('nobody', 'stage-closed', 'needs-tap', …)
 //   finder.state → { all }     true: nearly every song can be found, because a device in the room can search YouTube
@@ -15,14 +17,15 @@
 // known to play: well-known ones, whose video is in Wikidata, and Audius. With them nearly every song is shown, and YouTube is
 // asked for the video at the moment it is tapped, once per song and month.
 //
-// Spotify is not in here: its rules forbid an app that plays to several listeners or beside other services
+// Spotify is not in here, only behind a room whose keeper stands in front of its own page: its rules forbid an app that plays to several listeners or beside other services
 // (developer.spotify.com/policy, section III).
 import { about } from '../stage/about.js';
 import { songKey } from './desk.js';
-import { fits, merge, plain } from './match.js';
+import { combine, fits, merge, plain } from './match.js';
 import { audius, fail, listenbrainz, wikidata } from './sources.js';
 
 const REST_MS = 220;             // no new letter for so long, and it is worth asking
+const HOME_REST_MS = 380;        // Home opens three pages for each question
 const LATE_MS = 900;             // how long the slower sources may take once the first one has found something
 const MOST = 12;                 // results
 const TRIES = 3;                 // videos of one song
@@ -43,6 +46,7 @@ export function createFinder({ session }) {
   let turn = 0;                  // of play()
 
   const mayAsk = () => !!session.state.finds;
+  const hasHome = () => !!session.state.offers?.search && !!session.askHome;
 
   // ---- search --------------------------------------------------------------------------------------------------
 
@@ -50,11 +54,17 @@ export function createFinder({ session }) {
     text = String(text || '').replace(/\s+/g, ' ').trim();
     searches?.abort();
     const mine = searches = new AbortController(), { signal } = mine;
-    const id = `${mayAsk()}|${plain(text)}`;
+    const isHome = hasHome(), id = `${isHome ? 'home' : mayAsk()}|${plain(text)}`;
     if (!plain(text)) return [];
     if (answers.has(id)) return answers.get(id);
-    await wait(REST_MS);
+    await wait(isHome ? HOME_REST_MS : REST_MS);
     signal.throwIfAborted();
+    if (isHome && plain(text).length > 1) {
+      const found = await session.askHome(text).catch(() => null);
+      signal.throwIfAborted();
+      const songs = found ? combine(found, text).slice(0, MOST).map(s => ({ id: songKey(s), alone: false, ...s })) : [];
+      if (songs.length) { answers.set(id, songs); return songs; }
+    } // it does not answer or knows nothing: then as everywhere else
 
     const asked = [known(text, signal), audius(text, { signal }), ...(mayAsk() ? [listenbrainz(text, { signal })] : [])];
     const lists = await gather(asked, signal);
@@ -118,18 +128,27 @@ export function createFinder({ session }) {
 
   // ---- play ----------------------------------------------------------------------------------------------------
 
-  async function play(song) {
+  async function play(song, only = '') {
     const mine = ++turn, name = [song.title, song.artist].filter(Boolean).join(', ');
     const go = () => { if (mine !== turn) throw fail('replaced', 'Another song was put on.'); };
 
     // Up to here nothing is waited for: on a phone the tap allows the sound only at once.
-    if (song.links.audius) {
+    if (song.links.audius && (!only || only === 'audius')) {
       if (await session.chooseSource('link', { link: song.links.audius, title: name })) return { source: 'audius', link: song.links.audius };
       go();
       const { error } = session.state;
       if (error && !LINKS_FAULT.test(error.code)) throw fail(error.code, error.message);
       overcome();
     }
+    for (const [source, link] of [['spotify', song.links.spotify && `https://open.spotify.com/track/${song.links.spotify}`], ['soundcloud', song.links.soundcloud]]) {
+      if (!link || (only && only !== source)) continue;
+      const { ok, code, message } = await put(link, name);
+      go();
+      if (ok) return { source, link };
+      if (code && !LINKS_FAULT.test(code)) throw fail(code, message || 'It did not start.');
+      overcome();
+    }
+    if (only && only !== 'youtube') throw fail('link-failed', 'It does not start from there.');
     const tried = new Set();
     let wasSlow = false;
     // First what is known, then what YouTube finds. Not all songs have to be searched for, and not all videos play.

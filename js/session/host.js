@@ -13,6 +13,7 @@ import { DelayKeeper, needWhen, roomNeed } from './delay.js';
 import { abilities, buildEngine } from './engine.js';
 import { createClaim, share } from './holder.js';
 import { FAR, NEAR, Rate } from './rate.js';
+import { createAsking, createBudget, spotifyPath } from './asking.js';
 import { createFinding } from './finding.js';
 import { createLineUp } from './lineup.js';
 import { packSamples } from './samples.js';
@@ -35,6 +36,7 @@ const QUIET_AFTER = 1500;        // nothing came from whoever plays
 const WISH_WAIT = 30_000;        // for a page to load on an open stage
 const ASK_WAIT = 120_000;        // for somebody to walk over to the computer
 const WISH_SHOWN = 10_000;
+const DESK_PLAYS = 20_000;       // for Spotify's page to come and to start
 const LISTEN_MOST = 90_000;      // nobody stays silent longer than this for a microphone that says nothing more
 const SURE_AFTER = 900;          // nobody else says that the room is theirs
 const SILENCE = { rms: 0, peak: 0, low: 0 };
@@ -243,7 +245,7 @@ export function createHostSession(given = null) {
     const { wish } = store.state;
     store.set({ playing: current ? { ...p, self: p.id === selfId } : null });
     broadcast({ t: 'set', playing: wirePlaying() });
-    if (wish?.state === 'playing' && current?.kind !== 'stage') setWish(null); // something else plays, or nothing
+    if (wish?.state === 'playing' && current?.kind !== (wish.as || 'stage')) setWish(null); // something else plays, or nothing
     // The question was answered, or somebody there put something else on instead.
     if (wish?.state === 'asks' && current?.id === askedId && current.kind) {
       if (current.kind === 'stage') wished(wish.link, true); else setWish(null);
@@ -344,6 +346,29 @@ export function createHostSession(given = null) {
     store.set({ offers: next });
     broadcast({ t: 'set', offers: next });
   }
+  // Whoever looks after this page from outside (home/player.py): finds songs and starts them on Spotify's own page. It is told
+  // { n, search } | { n, play: 'track/…' } | { press: 'pause', value }, and answers with deskSays().
+  let desk = null;
+  const asking = createAsking(m => desk?.(m)), mayAsk = createBudget({ burst: 40, everyMs: 1500 });
+  const askHome = text => (desk ? asking.ask({ search: String(text || '').slice(0, 120) }) : Promise.reject(Object.assign(new Error('Nobody searches here.'), { code: 'no-desk' })));
+  function setDesk(fn) { desk = fn || null; }
+  function deskSays(m) { asking.answered(m); }
+  async function askedFor(link, m) {
+    const say = p => link.send({ t: 'told', n: m.n, ...p });
+    if (!Number.isInteger(m.n) || typeof m.text !== 'string' || !m.text.trim()) return;
+    if (!mayAsk(link.id)) { say({ code: 'too-many' }); return; }
+    try { say({ found: await askHome(m.text) }); } catch (e) { say({ code: e.code }); }
+  }
+  // Buttons for a tab that somebody can reach into.
+  function setControls(c) {
+    if (!engine || engine.studio.source?.kind !== 'tab') return;
+    const at = now(), { paused = false, position = 0, duration = 0 } = c || {}, press = action => value => desk?.({ press: action, value });
+    engine.studio.controls = c && {
+      paused, duration, index: 0, count: 2, // there is always a next song
+      get position() { return paused ? position : position + now() - at; },
+      play: press('play'), pause: press('pause'), next: press('next'), prev: press('prev'), seek: press('seek'),
+    };
+  }
   function setTitle(text) { if (engine) engine.studio.title = String(text ?? '').trim().slice(0, 200); }
 
   // ---- links that somebody wants to hear ------------------------------------------------------------------------
@@ -372,6 +397,12 @@ export function createHostSession(given = null) {
   function wish(link, by, title = '') {
     if (typeof link !== 'string' || !link.trim()) return;
     link = link.trim().slice(0, 2000);
+    const path = desk && spotifyPath(link);
+    if (path) { // Spotify's own page has the whole song, a player window only a piece of it
+      setWish({ link, by, on: device(selfId).name, state: 'sent', as: 'tab' });
+      asking.ask({ play: path }, DESK_PLAYS).then(() => wished(link, true), () => wished(link, false));
+      return;
+    }
     const there = store.state.devices.filter(d => !['away', 'waiting'].includes(d.state));
     const first = is => { // whoever plays already, else this device: it is the first of the list
       const all = there.filter(d => d.stage === is);
@@ -540,6 +571,7 @@ export function createHostSession(given = null) {
     else if (m.t === 'stage') patch(id, { stage: m.stage === 'open' ? 'open' : 'closed' });
     else if (m.t === 'wish') wish(m.link, d.name, m.title);
     else if (m.t === 'wished') wished(m.link, !!m.ok);
+    else if (m.t === 'ask') askedFor(link, m);
     else if (m.t === 'find') finding.asked(id, m, true);
     else if (m.t === 'found') finding.answered(id, m);
     else if (m.t === 'lineup') {
@@ -718,6 +750,7 @@ export function createHostSession(given = null) {
     clearTimeout(wishTimer);
     clearTimeout(sureTimer);
     finding.close();
+    asking.close();
     hub?.close();
   }
 
@@ -728,7 +761,7 @@ export function createHostSession(given = null) {
     levels: () => engine?.level || SILENCE,
     bands: out => engine ? engine.listener.bands(out) : out.fill(0),
     get engine() { return engine; },
-    start, chooseSource, stopSource, setDevice, tune, transport, setOffers, setTitle,
+    start, chooseSource, stopSource, setDevice, tune, transport, setOffers, setTitle, setControls, setDesk, deskSays, askHome,
     openStage: () => { store.set({ error: null }); return stage.open().catch(fail); },
     async wish(link, title) {
       // The click for it is one of this page already: no reason to ask.

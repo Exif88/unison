@@ -9,6 +9,7 @@ import { now } from '../time.js';
 import { createStore, createLevels, remember, newId } from './store.js';
 import { abilities, buildEngine } from './engine.js';
 import { FAR, Rate } from './rate.js';
+import { createAsking } from './asking.js';
 import { createFinding } from './finding.js';
 import { share } from './holder.js';
 import { rooms, takeContext } from './rooms.js';
@@ -338,6 +339,7 @@ export function createSatSession({ room }) {
   });
 
   // The search of songs on YouTube: with a key in this browser, else by whoever in the room has one.
+  const asking = createAsking(({ n, text }) => link.send({ t: 'ask', n, text }));
   const finding = createFinding({
     send: (_, m) => link?.send(m),
     onchange() {
@@ -439,6 +441,7 @@ export function createSatSession({ room }) {
       if (studio.isOpen && studio.turn === m.n) endSource();
     } else if (m.t === 'transport') studio.press(m.action, m.value);
     else if (m.t === 'wish') chooseSource('stage', { link: m.link }).then(ok => link?.send({ t: 'wished', link: m.link, ok }));
+    else if (m.t === 'told') asking.answered(m);
     else if (m.t === 'find') finding.asked('hub', m);
     else if (m.t === 'found') finding.answered('hub', m);
     else if (m.t === 'chirp') player.playAt(m.kind ? chirp(m.kind) : unpackSamples(m.pcm), m.at);
@@ -521,6 +524,7 @@ export function createSatSession({ room }) {
       if (can.stage && !isOpen) await chooseSource('stage', { link: what }); else link?.send({ t: 'wish', link: what, title });
     },
     findVideo: song => (host ? host.findVideo(song) : finding.find(song)),
+    askHome: text => (host ? host.askHome(text) : linkState === 'open' ? asking.ask({ text: String(text || '').slice(0, 120) }) : Promise.reject(Object.assign(new Error('Home is not there.'), { code: 'not-heard' }))),
     transport(action, value) {
       if (host) host.transport(action, value);
       else if (engine?.studio.isOpen) engine.studio.press(action, value); else link?.send({ t: 'transport', action, value });
@@ -533,7 +537,7 @@ export function createSatSession({ room }) {
     setMuted(muted) { if (engine) engine.muted = muted; mine({ muted }); },
     setTrim(trim) { if (engine) engine.player.trim = trim; mine({ trim, tuned: false }); },
     setName(name) { if (name.trim()) { mine({ name: name.trim().slice(0, 40) }); showPlaying(); } },
-    destroy() { close('detached'); stage.close(); finding.close(); },
+    destroy() { close('detached'); stage.close(); finding.close(); asking.close(); },
   };
 }
 

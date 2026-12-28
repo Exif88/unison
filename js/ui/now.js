@@ -27,6 +27,8 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
   const tab = h('button', { class: 'now-go', type: 'button', onclick: () => sheet.tab() }, icon('tab', 26), 'Play a tab');
   const find = h('button', { class: 'now-find', type: 'button', onclick: () => sheet.search() }, icon('search', 24), 'Search a song');
   const carry = h('button', { class: 'now-go', type: 'button', hidden: true, onclick: () => session.carryOn() }, 'Carry on from here');
+  const sign = h('span', {}, 'Search a song');
+  find.lastChild.replaceWith(sign);
   const bring = invite && h('button', { class: 'now-inv', type: 'button', 'aria-label': 'Invite', onclick: invite }, icon('invite', 22), h('span', {}, 'Invite'));
   // In a room that is always there: the services by name. Spotify is told in its own app where to play; from the others comes
   // a link, so "Paste" waits behind their app.
@@ -41,6 +43,8 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
   const other = small('More', () => sheet.more());
   const files = small('Own files', () => sheet.pick());
   const radio = small('Radio', () => sheet.radio());
+  const aTab = small('Play a tab', () => sheet.tab());
+  const bringToo = invite && h('button', { class: 'now-plain now-bring', type: 'button', onclick: invite }, icon('invite', 21), 'Invite');
   const canvas = h('canvas', { 'aria-hidden': 'true' });
   const pen = canvas.getContext('2d');
   const el = h('section', { class: 'now', 'aria-label': 'What plays' },
@@ -48,7 +52,7 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
     keys.el,
     apps, how,
     h('div', { class: 'now-do' }, tab, find, carry, bring),
-    h('div', { class: 'now-quiet' }, again, stop, whole, more, other, files, radio),
+    h('div', { class: 'now-quiet' }, again, stop, whole, more, aTab, bringToo, other, files, radio),
     canvas);
 
   let color = null;       // on the slab now; '' = nobody plays
@@ -71,10 +75,11 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
     const who = whoPlays(state);
     const { playing, source, orphan } = state, { waiting } = sheet;
     const canTab = state.can.tab && state.can.tabMute, isHome = state.home && !canTab;
+    const isOne = state.home && canTab && !!state.offers?.search && !orphan; // a computer in Home: one field finds everything
     const mute = state.phase === 'paused' && source && !playing?.controls;
     // Spotify without a login gives 30 seconds of each song. Only a tab with one's own account has all of it.
     const isPreview = !!(playing?.controls?.preview || source?.controls?.preview);
-    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on, isHome, state.offers?.spotify].join('|');
+    const key = [who?.id, who?.name, who?.color, who?.through, playing?.title, mute, taken, source?.kind, isPreview, canTab, orphan && state.hostName, waiting?.title, waiting?.on, isHome, isOne, state.home && playing?.controls?.paused, state.offers?.spotify].join('|');
     keys.draw(state);
     if (key === seen.key) return;
     seen.key = key;
@@ -87,17 +92,20 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
     if (who) shape.className = `shape shape-${who.kind}`;
     put(from, orphan ? 'The room can go on without it.'
       : waiting ? waiting.on ? `Press Play on ${waiting.on}` : 'Coming'
-        : !who ? canTab ? 'Everything in the tab goes to all devices.' : 'Every device here plays along.'
+        : !who ? isOne ? 'Pick a song. Everybody hears it.' : canTab ? 'Everything in the tab goes to all devices.' : 'Every device here plays along.'
           : isPreview ? 'Only a preview, 30 seconds'
             : who.self ? mute ? 'No sound yet. Press play in the tab.' : `From ${thisDevice(state)}`
-              : taken ? `${who.name} took over` : `From ${who.name}`);
+              : taken ? `${who.name} took over` : `${state.home && playing.controls?.paused ? 'Paused, from' : 'From'} ${who.name}`);
     el.classList.toggle('waits', !!waiting);
     el.classList.toggle('asks', !!waiting?.on);
     hide(keys.el, !playing?.controls || !!waiting); // they belong to the song that is on its way out
-    hide(tab, orphan || !canTab);
-    hide(find, orphan || canTab);
+    hide(tab, orphan || !canTab || isOne);
+    hide(find, orphan || (canTab && !isOne));
+    put(sign, isOne ? 'Song or artist, or paste a link' : 'Search a song');
+    hide(aTab, !isOne);
+    if (bringToo) hide(bringToo, !isOne);
     hide(carry, !orphan);
-    if (bring) hide(bring, orphan);
+    if (bring) hide(bring, orphan || isOne);
     hide(stop, !source);
     hide(again, !taken || orphan);
     hide(whole, !isPreview || !canTab);
@@ -109,6 +117,7 @@ export function createNow({ session, sheet, mine, more = [], invite }) {
     hide(how, !isHome || !state.offers?.spotify);
     put(how, `In Spotify, pick “${state.offers?.spotify}”.`);
     el.classList.toggle('home', !!isHome);
+    el.classList.toggle('one', isOne);
   }
 
   // The sound of the room from bass to treble, cut out of the lower edge of the slab.

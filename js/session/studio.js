@@ -61,7 +61,7 @@ export class Studio {
   #ctx; #toRoom; #high; #desk = null; #tries = 0; #delay = 0;
   #formats = { opus: true, pcm: false }; #bitrate = 160_000;
   #silentSince = 0; silent = false;
-  #name = '';
+  #name = ''; #buttons = null;
 
   constructor({ ctx, toRoom, high }) { this.#ctx = ctx; this.#toRoom = toRoom; this.#high = high; }
 
@@ -93,6 +93,7 @@ export class Studio {
     this.#desk = desk;
     this.source = source;
     this.#name = '';
+    this.#buttons = null;
     this.turn = nextTurn(this.turn);
     this.silent = false;
     this.#silentSince = 0;
@@ -153,18 +154,27 @@ export class Studio {
   }
   get title() { return this.#name || this.source?.title || ''; }
 
+  // The same for buttons, in the shape of a source's own controls. null = none.
+  set controls(c) {
+    const told = o => o && [o.paused, o.duration, Math.round((o.position - (o.paused ? 0 : performance.now())) / 1500)].join();
+    if (!this.source || told(c) === told(this.#buttons)) return;
+    this.#buttons = c;
+    this.onchange?.();
+  }
+  get controls() { return this.#buttons || this.source?.controls || null; }
+
   // For the views of this device: the real thing, with its buttons.
   describe() {
     const s = this.source;
     return s && {
       kind: s.kind, title: this.title, surface: s.surface || null, localMuted: !!s.localMuted,
-      hasVideo: !!s.videoTrack || !!s.hasVideo, controls: s.controls || null,
+      hasVideo: !!s.videoTrack || !!s.hasVideo, controls: this.controls,
     };
   }
 
   // For everybody else, as plain data.
   offer() {
-    const s = this.source, c = s?.controls;
+    const s = this.source, c = this.controls;
     return s && {
       n: this.turn, kind: s.kind, title: this.title, silent: this.silent,
       controls: c ? {
@@ -175,7 +185,7 @@ export class Studio {
   }
 
   press(action, value) {
-    const c = this.source?.controls;
+    const c = this.controls;
     if (['play', 'pause', 'seek', 'next', 'prev'].includes(action)) c?.[action]?.(value);
   }
 }

@@ -296,6 +296,9 @@ music (all in unison, so you see the sync), and the same colour marks it in the 
 - Home, the room that is always there, stands large on the start page of every device. The page is public and the name lets
   nobody in: the first tap asks for the code, which stands nowhere in public, and the device keeps it. From then on one tap is
   enough, and "Invite" on the same tile brings others in, also when nobody is in the room.
+- In Home one field finds everything. A page cannot search Spotify or SoundCloud, so the room's keeper does (`home/player.py`, the
+  way of a question: `js/session/asking.js`). A song stands there once, with a sign for every service that has it; a tap plays
+  it from the first one, without asking. On a computer the bar is only that: what plays, the field, and the rest as words.
 - Every device in a room can invite (`js/ui/invite.js`): the QR code, the letters, the link. Only the page of the computer that
   opened a room shows them all the time.
 - Host view is made for a wide laptop screen: use the width, side by side, one screen without scrolling. It folds down.

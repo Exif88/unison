@@ -47,6 +47,25 @@ test('the room keeps its code, says what it offers and what plays, and is found 
   await host.evaluate(() => unison.chooseSource('test'));
   await until(phone, "unison.state.playing.title !== 'Peaches'"); // a new source begins without it
 
+  // Its keeper finds songs for everybody and starts them on Spotify's own page. Here a function stands for home/player.py.
+  await host.evaluate(() => {
+    window.told = [];
+    unison.setOffers({ spotify: 'Web Player (Chrome)', search: 'Spotify, SoundCloud, YouTube' });
+    unison.setDesk(m => {
+      told.push(m);
+      if (m.search) unison.deskSays({ n: m.n, found: { spotify: [{ id: '5GpfyJrKHJI36jDKtQiyGN', title: 'Golden Brown', artist: 'The Stranglers', ms: 206000 }], soundcloud: [], youtube: [{ id: 'bad', title: 'x' }] } });
+      if (m.play) unison.deskSays(m.play.startsWith('track') ? { n: m.n, ok: true } : { n: m.n, code: 'link-failed' });
+    });
+  });
+  await until(phone, 'unison.state.offers?.search');
+  assert.deepEqual(await phone.evaluate(() => unison.askHome('golden brown')), { spotify: [{ id: '5GpfyJrKHJI36jDKtQiyGN', title: 'Golden Brown', artist: 'The Stranglers', ms: 206000, cover: '' }], soundcloud: [], youtube: [] });
+  await phone.evaluate(() => unison.wish('https://open.spotify.com/album/5GpfyJrKHJI36jDKtQiyGN'));
+  await until(phone, "unison.state.wish?.state === 'failed'");
+  await phone.evaluate(() => unison.wish('https://open.spotify.com/track/5GpfyJrKHJI36jDKtQiyGN'));
+  await until(phone, "unison.state.wish?.state === 'playing' && unison.state.wish.by === 'Mia'");
+  assert.deepEqual(await host.evaluate(() => told.map(({ n, ...m }) => m)), [{ search: 'golden brown' }, { play: 'album/5GpfyJrKHJI36jDKtQiyGN' }, { play: 'track/5GpfyJrKHJI36jDKtQiyGN' }]);
+  await host.evaluate(() => { unison.setOffers({ spotify: 'Web Player (Chrome)' }); unison.setDesk(null); });
+
   // The computer starts anew: same code, same name. The phone comes back by itself, and nobody is asked to carry on meanwhile.
   await host.close();
   await until(phone, 'unison.state.silent', 30_000);

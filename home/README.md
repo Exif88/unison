@@ -6,8 +6,10 @@ speaker, at home or anywhere else.
 
 - **Spotify:** pick a song in Spotify's own app, with the device *Web Player (Chrome)*. One Premium account, logged in once
   on that computer.
+- **Or just type:** the search in the room finds songs on Spotify, SoundCloud and YouTube and shows each one once. A tap plays it
+  from Spotify, else from SoundCloud, else from YouTube; the signs beside it choose another one. Pause and next work, too.
 - **YouTube, SoundCloud, ...:** paste a link in the room.
-- Whatever was started last is heard. When nobody is in the room for two minutes, it pauses.
+- Whatever was started last is heard. When nobody is in the room for two minutes, it stops.
 
 `player.py` starts a hidden Chrome with Spotify's web player and with Unison, and looks after both. It needs Python 3.9 and
 Google Chrome (Chromium lacks the part for protected music), nothing else. About 40 % of one core of an Intel N100 and
@@ -42,6 +44,10 @@ restart.
 
 ## Know this
 
+- A Spotify account plays in one place only. Whoever picks a song in the room fetches Spotify there: what the same account plays
+  on another device ends.
+- The search reads the services' own pages like a browser (Spotify's with your login, the others without). Their terms do not
+  allow that for programs, and a page may look different any day; then that service finds nothing until `player.py` is mended.
 - Whoever has the link hears what you play. Give it to people you know.
 - The start page shows the name of this room to everybody (`HOME` in `js/config.js`), the code to nobody. The first device gets
   in with the link; from then on every device that has been in there can *Invite* others, also from the start page.
